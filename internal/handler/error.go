@@ -21,6 +21,9 @@ func writeLinkError(w http.ResponseWriter, err error) {
 	case errors.Is(err, links.ErrLinkNotFound):
 		http.Error(w, "link not found", http.StatusNotFound)
 
+	case errors.Is(err, ErrInvalidJSON):
+		http.Error(w, "invalid json", http.StatusBadRequest)
+
 	default:
 		// log.Printf("unexpected error: %v", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
