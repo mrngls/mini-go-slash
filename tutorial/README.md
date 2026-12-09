@@ -1,0 +1,783 @@
+# Apprendre Go avec Mini Go Slash
+
+Ce projet guidé complète la track Go sur Exercism et prépare la reprise de `go-slash`. Il introduit progressivement les conventions du langage, une architecture avec injection de dépendances, les tests et le fonctionnement de l'outillage Go.
+
+À chaque étape, écrire un test, vérifier qu'il détecte le comportement manquant, implémenter le minimum nécessaire, puis refactorer. Les extraits correspondent à l'état du projet au moment de l'exercice. Les étapes suivantes font évoluer les signatures et l'emplacement des fichiers.
+
+Le tutoriel et la roadmap du [README principal](../README.md) sont mis à jour au fil des étapes.
+
+## 1. Initialiser le module et écrire un premier test
+
+Depuis un dossier vide `mini-go-slash` :
+
+```sh
+go mod init github.com/mrngls/mini-go-slash
+cat go.mod
+```
+
+Le chemin du module identifie le projet et préfixe les imports de ses packages. Un dépôt GitHub est facultatif. À ce stade, seules des dépendances de la bibliothèque standard sont nécessaires.
+
+### Red — Valider une destination
+
+Dans `destination_test.go` à la racine :
+
+```go
+package main
+
+import "testing"
+
+func TestValidateDestinationRejectsRelativeURL(t *testing.T) {
+    input := "/docs"
+    if err := validateDestination(input); err == nil {
+        t.Fatalf("validateDestination(%q) = %v, want a non-nil error", input, err)
+    }
+}
+```
+
+Dans `destination.go` :
+
+```go
+package main
+
+func validateDestination(raw string) error {
+    return nil
+}
+```
+
+```sh
+go test -v ./...
+```
+
+Go découvre automatiquement les fonctions `Test...` dans les fichiers `*_test.go`. Le package `testing` expose notamment `t.Errorf` pour signaler un échec et poursuivre le test, et `t.Fatalf` pour arrêter immédiatement le test en cours.
+
+La convention de cette suite est d'afficher l'entrée, la valeur réellement obtenue (`got`), puis la valeur attendue (`want`). Le panneau Testing de VS Code affiche les résultats par test.
+
+### Green — Erreurs et validation d'URL
+
+Une erreur est une valeur retournée par une fonction. `nil` indique le succès. Les bibliothèques standard `errors` et `fmt` permettent de créer et d'envelopper des erreurs.
+
+```go
+var ErrInvalidDestination = errors.New("invalid destination")
+
+// Retourner une erreur connue.
+return ErrInvalidDestination
+
+// Ajouter du contexte tout en conservant l'erreur d'origine.
+return fmt.Errorf("invalid URL: %w", ErrInvalidDestination)
+```
+
+`errors.Is(err, ErrInvalidDestination)` reconnaît aussi les erreurs enveloppées avec `%w`. Pour identifier un type d'erreur personnalisé et récupérer ses champs, utiliser `errors.As`. `panic` est réservé aux situations exceptionnelles et aux erreurs de programmation.
+
+Le package `net/url` fournit `url.Parse(raw)`, qui retourne `(*url.URL, error)`.
+
+| Entrée | `Scheme` | `Hostname()` |
+| --- | --- | --- |
+| `https://go.dev/doc/` | `https` | `go.dev` |
+| `http://localhost:8080` | `http` | `localhost` |
+| `/docs` | `""` | `""` |
+| `https://` | `https` | `""` |
+
+`Host` inclut le port éventuel. `Hostname()` renvoie uniquement l'hôte. Le parsing accepte les URL relatives et n'effectue aucun appel réseau.
+
+Pour la règle métier, accepter uniquement les schemes `http` et `https`, avec un hôte présent.
+
+```go
+switch u.Scheme {
+case "http", "https":
+    // Vérifier aussi u.Hostname().
+default:
+    return ErrInvalidDestination
+}
+```
+
+Go permet également de définir des constantes typées pour représenter un ensemble de valeurs, et de vérifier leur appartenance avec `slices.Contains`.
+
+### Refactor — Tests tabulaires
+
+Regrouper les cas dans `destination_test.go` :
+
+```go
+func TestValidateDestination(t *testing.T) {
+    tests := []struct {
+        name    string
+        input   string
+        wantErr error
+    }{
+        {"relative_url", "/docs", ErrInvalidDestination},
+        {"valid_https", "https://go.dev/docs", nil},
+        {"valid_http", "http://go.dev/docs", nil},
+        {"missing_host", "https://", ErrInvalidDestination},
+    }
+
+    for _, tc := range tests {
+        t.Run(tc.name, func(t *testing.T) {
+            got := validateDestination(tc.input)
+            if !errors.Is(got, tc.wantErr) {
+                t.Errorf("validateDestination(%q) = %v, want %v",
+                    tc.input, got, tc.wantErr)
+            }
+        })
+    }
+}
+```
+
+Importer `errors` et `testing`. Chaque entrée de la slice de structs constitue un sous-test indépendant.
+
+## 2. Structurer le service de raccourcis
+
+Déplacer les deux premiers fichiers dans `internal/links/` et remplacer `package main` par `package links`.
+
+```sh
+mkdir -p internal/links
+mv destination.go destination_test.go internal/links/
+go test ./...
+```
+
+`internal` est une convention imposée par Go qui restreint les imports à l'arborescence parente. Un package regroupe les fichiers Go d'un même dossier.
+
+### Red — Créer et résoudre un raccourci
+
+Dans `internal/links/service_test.go` :
+
+```go
+func TestServiceCreateAndResolve(t *testing.T) {
+    service := NewService()
+    alias := "docs"
+    want := "https://go.dev/doc/"
+
+    if err := service.Create(alias, want); err != nil {
+        t.Fatalf("Create(%q, %q) = %v, want nil", alias, want, err)
+    }
+
+    got, err := service.Resolve(alias)
+    if err != nil {
+        t.Fatalf("Resolve(%q) error = %v, want nil", alias, err)
+    }
+    if got != want {
+        t.Errorf("Resolve(%q) = %q, want %q", alias, got, want)
+    }
+}
+```
+
+Dans `service.go`, créer les signatures nécessaires pour faire compiler le test :
+
+```go
+type Service struct{}
+
+func NewService() *Service {
+    return &Service{}
+}
+
+func (s *Service) Create(alias, destination string) error {
+    return nil
+}
+
+func (s *Service) Resolve(alias string) (string, error) {
+    return "", nil
+}
+```
+
+### Green — Structs, méthodes, pointeurs et maps
+
+```go
+type Service struct {
+    links map[string]string
+}
+
+func NewService() *Service {
+    return &Service{
+        links: make(map[string]string),
+    }
+}
+```
+
+- Le `struct` contient les attributs. Une majuscule rend un nom exporté hors du package.
+- `NewService` est un constructeur par convention.
+- `*Service` est un pointeur vers un `Service`. `&Service{...}` retourne son adresse.
+- `func (s *Service)` définit une méthode avec un pointer receiver qui accède à l'instance originale. Un value receiver reçoit une copie du struct.
+- `make` initialise la map pour permettre les écritures.
+
+| Opération | Syntaxe |
+| --- | --- |
+| Insertion | `s.links[alias] = destination` |
+| Lecture | `destination := s.links[alias]` |
+| Lecture avec existence | `destination, exists := s.links[alias]` |
+| Suppression | `delete(s.links, alias)` |
+
+Implémenter les deux méthodes et faire passer le test.
+
+## 3. Compléter les règles métier
+
+Les erreurs métier partagées servent également à définir le contrat de la future API.
+
+| Erreur | Signification | Statut HTTP |
+| --- | --- | --- |
+| `ErrInvalidDestination` | URL invalide | 400 |
+| `ErrInvalidAlias` | Alias malformé | 400 |
+| `ErrLinkNotFound` | Alias inexistant | 404 |
+| `ErrAliasAlreadyUsed` | Alias déjà enregistré | 409 |
+
+### Red — Entrées invalides
+
+```go
+func TestServiceCreateInvalidInput(t *testing.T) {
+    tests := []struct {
+        name        string
+        alias       string
+        destination string
+        wantErr     error
+    }{
+        {"invalid_destination", "docs", "/docs", ErrInvalidDestination},
+        {"empty_alias", "", "https://go.dev", ErrInvalidAlias},
+        {"alias_with_slash", "go/docs", "https://go.dev", ErrInvalidAlias},
+    }
+
+    for _, tc := range tests {
+        t.Run(tc.name, func(t *testing.T) {
+            service := NewService()
+            got := service.Create(tc.alias, tc.destination)
+            if !errors.Is(got, tc.wantErr) {
+                t.Errorf("Create(%q, %q) = %v, want %v",
+                    tc.alias, tc.destination, got, tc.wantErr)
+            }
+        })
+    }
+}
+```
+
+### Green — Validation de l'alias
+
+Autoriser uniquement les lettres, chiffres, tirets et underscores. Déclarer la regex au niveau du package pour la compiler une seule fois.
+
+```go
+var aliasPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+```
+
+`^` et `$` encadrent toute la chaîne, `+` exige au moins un caractère et le tiret final de la classe est littéral. Utiliser `aliasPattern.MatchString(alias)` pour la validation.
+
+Exercices :
+
+- Appeler `validateAlias` et `validateDestination` avant d'enregistrer un lien.
+- Tester un doublon et vérifier que sa destination initiale est conservée.
+- Tester la résolution d'un alias inexistant.
+- Utiliser `errors.Is` pour les erreurs attendues.
+
+## 4. Dependency Injection et SOLID
+
+Séparer les responsabilités du service et du stockage (SRP). Le service dépend d'une abstraction, conformément au Dependency Inversion Principle (DIP).
+
+```mermaid
+flowchart TD
+    S["Service métier"] --> I["Store"]
+    M["MemoryStore"] -.->|Implémente| I
+    T["Double de test"] -.->|Implémente| I
+```
+
+Dans `internal/links/store.go` :
+
+```go
+type Store interface {
+    Insert(alias, destination string) error
+    Find(alias string) (string, error)
+}
+```
+
+Un type implémente une interface dès qu'il possède les méthodes requises. L'implémentation est implicite. Ici, les méthodes de stockage auront un pointer receiver, donc `*MemoryStore` implémentera `Store`.
+
+Dans `service.go` :
+
+```go
+type Service struct {
+    store Store
+}
+
+func NewService(store Store) *Service {
+    return &Service{store: store}
+}
+```
+
+Dans `memory_store.go` :
+
+```go
+type MemoryStore struct {
+    links map[string]string
+}
+
+func NewMemoryStore() *MemoryStore {
+    return &MemoryStore{links: make(map[string]string)}
+}
+```
+
+Implémenter `Insert` et `Find` sur `MemoryStore` avec la logique précédente. Le stockage doit vérifier l'unicité lors de l'insertion. Le service valide les entrées, puis appelle le stockage.
+
+Mettre à jour les tests existants avec `NewService(NewMemoryStore())` et vérifier qu'ils passent.
+
+### Tester une dépendance défaillante
+
+Dans `service_test.go` :
+
+```go
+type failingStore struct {
+    err error
+}
+
+func (s failingStore) Insert(alias, destination string) error {
+    return s.err
+}
+
+func (s failingStore) Find(alias string) (string, error) {
+    return "", s.err
+}
+
+func TestServicePropagatesStoreError(t *testing.T) {
+    want := errors.New("storage unavailable")
+    service := NewService(failingStore{err: want})
+    got := service.Create("docs", "https://go.dev/doc/")
+
+    if !errors.Is(got, want) {
+        t.Errorf("Create() error = %v, want %v", got, want)
+    }
+}
+```
+
+Reproduire le test pour `Resolve`.
+
+## 5. Doubles de test et interactions
+
+| Double | Usage |
+| --- | --- |
+| Fake | Implémentation simplifiée et fonctionnelle |
+| Stub | Réponse prédéfinie, par exemple une erreur de stockage |
+| Spy | Enregistrement des interactions |
+| Mock | Vérification des interactions attendues |
+
+Un test qui vérifie uniquement l'erreur retournée peut manquer une écriture effectuée avant la validation. On teste donc aussi les interactions.
+
+```go
+type storeSpy struct {
+    insertCalls int
+    alias       string
+    destination string
+}
+
+func (s *storeSpy) Insert(alias, destination string) error {
+    s.insertCalls++
+    s.alias = alias
+    s.destination = destination
+    return nil
+}
+
+func (s *storeSpy) Find(alias string) (string, error) {
+    return "", ErrLinkNotFound
+}
+
+func TestServiceCreateDoesNotWriteInvalidDestination(t *testing.T) {
+    store := &storeSpy{}
+    service := NewService(store)
+    got := service.Create("docs", "/docs")
+
+    if !errors.Is(got, ErrInvalidDestination) {
+        t.Fatalf("Create() = %v, want %v", got, ErrInvalidDestination)
+    }
+    if store.insertCalls != 0 {
+        t.Errorf("Insert() calls = %d, want 0", store.insertCalls)
+    }
+}
+```
+
+Exercice complémentaire, écrire `TestServiceCreateCallsStore` et vérifier une seule insertion avec le bon alias et la bonne destination pour une entrée valide.
+
+```sh
+go test ./... -run '^TestServiceCreateDoesNotWriteInvalidDestination$' -v
+```
+
+`-run` sélectionne les tests par expression régulière.
+
+## 6. Concurrence et race detector
+
+Le serveur HTTP traitera plusieurs requêtes simultanément. Une map Go ordinaire nécessite une synchronisation si plusieurs goroutines y accèdent et qu'au moins une écrit.
+
+### Red — Accès simultanés au stockage
+
+Dans `memory_store_test.go` :
+
+```go
+package links
+
+import (
+    "errors"
+    "sync"
+    "testing"
+)
+
+func TestMemoryStoreConcurrentInsert(t *testing.T) {
+    store := NewMemoryStore()
+    const workers = 8
+    const destination = "https://go.dev/doc/"
+
+    var wg sync.WaitGroup
+    var results [workers]error
+
+    wg.Add(workers)
+    for i := range results {
+        go func(index int) {
+            defer wg.Done()
+            results[index] = store.Insert("docs", destination)
+
+            got, err := store.Find("docs")
+            if err != nil || got != destination {
+                t.Errorf("Find() = (%q, %v), want (%q, nil)",
+                    got, err, destination)
+            }
+        }(i)
+    }
+    wg.Wait()
+
+    successes := 0
+    for _, err := range results {
+        switch {
+        case err == nil:
+            successes++
+        case errors.Is(err, ErrAliasAlreadyUsed):
+        default:
+            t.Errorf("Insert() = %v, want nil or %v", err, ErrAliasAlreadyUsed)
+        }
+    }
+    if successes != 1 {
+        t.Errorf("successful inserts = %d, want 1", successes)
+    }
+}
+```
+
+```sh
+go test -race -count=1 ./...
+```
+
+`go` lance une goroutine. `WaitGroup.Add` définit le nombre de tâches, `Done` signale la fin d'une tâche et `Wait` attend qu'elles soient terminées. `-race` détecte les accès mémoire concurrents non synchronisés qui surviennent pendant les tests.
+
+### Green — Mutex
+
+Ajouter un `sync.RWMutex` à `MemoryStore` :
+
+```go
+type MemoryStore struct {
+    mu    sync.RWMutex
+    links map[string]string
+}
+```
+
+Au début de `Insert` :
+
+```go
+s.mu.Lock()
+defer s.mu.Unlock()
+```
+
+Le verrou couvre la vérification du doublon et l'écriture, afin de les rendre atomiques vis-à-vis des autres accès au stockage.
+
+Au début de `Find` :
+
+```go
+s.mu.RLock()
+defer s.mu.RUnlock()
+```
+
+Plusieurs lecteurs peuvent acquérir un verrou de lecture simultanément. Un écrivain doit obtenir un accès exclusif.
+
+`defer` programme un appel à la sortie de la fonction courante, y compris lorsqu'un retour anticipé survient. Plusieurs appels différés s'exécutent dans l'ordre inverse de leur enregistrement.
+
+Relancer la suite avec `-race`.
+
+## 7. Premier serveur HTTP et redirection
+
+La couche HTTP convertit une requête en appel au service métier.
+
+```mermaid
+flowchart TD
+    R["Routeur HTTP"] --> H["Handler"]
+    H --> S["Service métier"]
+    S --> M["Store"]
+```
+
+### Créer le handler et sa dépendance
+
+Dans `internal/handler/handler.go` :
+
+```go
+package handler
+
+import "net/http"
+
+type LinkService interface {
+    Resolve(alias string) (string, error)
+}
+
+type Handler struct {
+    links LinkService
+}
+
+func NewHandler(links LinkService) *Handler {
+    return &Handler{links: links}
+}
+
+func (h *Handler) Routes() http.Handler {
+    mux := http.NewServeMux()
+    mux.HandleFunc("GET /{alias}", h.redirect)
+    return mux
+}
+
+func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
+}
+```
+
+`http.Request` contient la requête, `http.ResponseWriter` permet d'écrire la réponse et `http.Handler` expose la méthode `ServeHTTP`. Le routeur standard associe une route à une fonction.
+
+L'interface `LinkService` est définie dans le package qui la consomme. Le service existant l'implémente déjà.
+
+### Tester une requête HTTP
+
+Dans `internal/handler/handler_test.go` :
+
+```go
+package handler
+
+import (
+    "net/http"
+    "net/http/httptest"
+    "testing"
+)
+
+type linkServiceStub struct {
+    resolve func(alias string) (string, error)
+}
+
+func (s linkServiceStub) Resolve(alias string) (string, error) {
+    return s.resolve(alias)
+}
+
+func TestRedirect(t *testing.T) {
+    want := "https://go.dev/doc/"
+    service := linkServiceStub{
+        resolve: func(alias string) (string, error) {
+            if alias != "docs" {
+                t.Errorf("Resolve() alias = %q, want %q", alias, "docs")
+            }
+            return want, nil
+        },
+    }
+
+    req := httptest.NewRequest(http.MethodGet, "/docs", nil)
+    rec := httptest.NewRecorder()
+
+    NewHandler(service).Routes().ServeHTTP(rec, req)
+
+    if rec.Code != http.StatusFound {
+        t.Errorf("status = %d, want %d", rec.Code, http.StatusFound)
+    }
+    if got := rec.Header().Get("Location"); got != want {
+        t.Errorf("Location = %q, want %q", got, want)
+    }
+}
+```
+
+`httptest.NewRequest` crée une requête de test, `httptest.NewRecorder` capture la réponse. Le test appelle le routeur directement, sans ouvrir de port réseau. Un champ de type fonction permet de configurer le comportement du stub au cas par cas.
+
+### Implémenter la redirection et traduire les erreurs
+
+```go
+func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
+    alias := r.PathValue("alias")
+    destination, err := h.links.Resolve(alias)
+
+    if err != nil {
+        writeLinkError(w, err)
+        return
+    }
+    http.Redirect(w, r, destination, http.StatusFound)
+}
+```
+
+Dans `internal/handler/error.go`, centraliser la correspondance entre erreurs métier et statuts avec un `switch` sans expression et `errors.Is`.
+
+```go
+func writeLinkError(w http.ResponseWriter, err error) {
+    switch {
+    case errors.Is(err, links.ErrInvalidAlias):
+        http.Error(w, "invalid alias", http.StatusBadRequest)
+    case errors.Is(err, links.ErrInvalidDestination):
+        http.Error(w, "invalid destination", http.StatusBadRequest)
+    case errors.Is(err, links.ErrAliasAlreadyUsed):
+        http.Error(w, "alias already used", http.StatusConflict)
+    case errors.Is(err, links.ErrLinkNotFound):
+        http.Error(w, "link not found", http.StatusNotFound)
+    default:
+        log.Printf("unexpected error: %v", err)
+        http.Error(w, "internal server error", http.StatusInternalServerError)
+    }
+}
+```
+
+Tester aussi un lien absent (404) et une erreur inattendue (500).
+
+### Démarrer l'application
+
+Créer `cmd/mini-go-slash/main.go`, le point d'entrée chargé d'assembler les dépendances :
+
+```go
+package main
+
+import (
+    "log"
+    "net/http"
+
+    "github.com/mrngls/mini-go-slash/internal/handler"
+    "github.com/mrngls/mini-go-slash/internal/links"
+)
+
+func main() {
+    store := links.NewMemoryStore()
+    service := links.NewService(store)
+
+    if err := service.Create("docs", "https://go.dev/doc/"); err != nil {
+        log.Fatal(err)
+    }
+
+    h := handler.NewHandler(service)
+    log.Fatal(http.ListenAndServe("127.0.0.1:8080", h.Routes()))
+}
+```
+
+```sh
+go run ./cmd/mini-go-slash
+curl -i http://localhost:8080/docs
+```
+
+Le navigateur redirige vers la documentation Go. `curl -i` affiche notamment le statut 302 et l'en-tête `Location`. Lancer ces deux commandes dans des terminaux séparés.
+
+## 8. Chi, dépendances externes et API REST (en cours)
+
+### Ajouter une dépendance et comprendre les modules
+
+Utiliser la même version de Chi que `go-slash` :
+
+```sh
+go get github.com/go-chi/chi/v5@v5.2.1
+```
+
+Observer `go.mod` et `go.sum` :
+
+- `go.mod` déclare le chemin du module, la version minimale de Go et les exigences de versions des dépendances.
+- `go.sum` contient les sommes de contrôle utilisées pour vérifier l'intégrité des modules téléchargés.
+- Une dépendance ajoutée avant son import apparaît généralement avec `// indirect`.
+
+Importer `github.com/go-chi/chi/v5` et remplacer le routeur standard :
+
+```go
+func (h *Handler) Routes() http.Handler {
+    r := chi.NewRouter()
+    r.Get("/{alias}", h.redirect)
+    return r
+}
+```
+
+`r.PathValue("alias")` fonctionne également avec cette version de Chi.
+
+```sh
+go mod tidy
+go test ./...
+```
+
+`go mod tidy` met en cohérence les dépendances déclarées avec les imports du projet. Chi devient une dépendance directe. Les fichiers `go.mod` et `go.sum` sont à versionner.
+
+### Ajouter la création de liens en JSON
+
+Contrat de l'API :
+
+| Méthode | Route | Comportement |
+| --- | --- | --- |
+| GET | `/{alias}` | Rediriger vers la destination |
+| POST | `/api/links/{alias}` | Créer un raccourci |
+
+Compléter l'interface du handler :
+
+```go
+type LinkService interface {
+    Resolve(alias string) (string, error)
+    Create(alias, destination string) error
+}
+```
+
+Enregistrer `r.Post("/api/links/{alias}", h.create)` dans `Routes()`. Ajouter un handler vide `create(w http.ResponseWriter, r *http.Request)`. Ajouter également un champ fonction `create` et une méthode `Create` au `linkServiceStub`.
+
+### Red — Tester la création
+
+```go
+func TestCreateLink(t *testing.T) {
+    calls := 0
+    service := linkServiceStub{
+        create: func(alias, destination string) error {
+            calls++
+            if alias != "docs" || destination != "https://go.dev/doc/" {
+                t.Errorf("Create(%q, %q), want (%q, %q)",
+                    alias, destination, "docs", "https://go.dev/doc/")
+            }
+            return nil
+        },
+    }
+
+    body := strings.NewReader(`{"url":"https://go.dev/doc/"}`)
+    req := httptest.NewRequest(http.MethodPost, "/api/links/docs", body)
+    req.Header.Set("Content-Type", "application/json")
+    rec := httptest.NewRecorder()
+
+    NewHandler(service).Routes().ServeHTTP(rec, req)
+
+    if got := rec.Code; got != http.StatusCreated {
+        t.Errorf("status = %d, want %d", got, http.StatusCreated)
+    }
+    if calls != 1 {
+        t.Errorf("Create() calls = %d, want 1", calls)
+    }
+}
+```
+
+### Green — Struct tags et décodage
+
+```go
+type createLinkRequest struct {
+    URL string `json:"url"`
+}
+
+// Dans create.
+var input createLinkRequest
+err := json.NewDecoder(r.Body).Decode(&input)
+```
+
+Le struct tag décrit le nom du champ dans le JSON. Le décodeur du package `encoding/json` reçoit un pointeur vers le struct à remplir.
+
+Implémenter le handler en récupérant l'alias, en décodant le JSON et en appelant `h.links.Create`. Réutiliser `writeLinkError` pour les erreurs métier et appeler `w.WriteHeader(http.StatusCreated)` en cas de succès.
+
+| Cas à tester | Statut |
+| --- | --- |
+| Création réussie | 201 |
+| JSON invalide | 400 |
+| Destination invalide | 400 |
+| Doublon | 409 |
+| Erreur inattendue | 500 |
+
+Une fois les tests verts, essayer l'API sur le serveur :
+
+```sh
+curl -i -X POST http://localhost:8080/api/links/example \
+    -H "Content-Type: application/json" \
+    -d '{"url":"https://example.com"}'
+
+curl -i http://localhost:8080/example
+```
+
+## Étapes à venir
+
+- Inspection de liens et appels HTTP sortants. Distinguer validation syntaxique et accessibilité, tester un service distant avec `httptest.NewServer` et un transport simulé, récupérer le favicon lorsqu'il est disponible.
+- Outillage. Écrire le Makefile, configurer `gopls`, `goimports` et `golangci-lint`, apprendre les commandes de couverture et de build.
+- Tests end-to-end. Construire l'application et une interface web simple, puis démarrer le vrai binaire dans une suite Playwright qui crée un raccourci et suit sa redirection.
+- Reprendre `go-slash` et suivre une requête à travers son architecture.
