@@ -1,6 +1,10 @@
 package handler
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+)
 
 type LinkService interface {
 	Resolve(alias string) (string, error)
@@ -15,9 +19,11 @@ func NewHandler(links LinkService) *Handler {
 }
 
 func (h *Handler) Routes() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{alias}", h.redirect)
-	return mux
+	r := chi.NewRouter()
+
+	r.Get("/{alias}", h.redirect)
+
+	return r
 }
 
 func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
