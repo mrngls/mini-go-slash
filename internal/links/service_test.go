@@ -1,6 +1,9 @@
 package links
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestServiceCreateAndResolve(t *testing.T) {
 	service := NewService()
@@ -21,4 +24,58 @@ func TestServiceCreateAndResolve(t *testing.T) {
 	if got != want {
 		t.Errorf("Resolve(%q) = %q, want %q", alias, got, want)
 	}
+}
+
+func TestServiceCreateInvalidInput(t *testing.T) {
+	tests := []struct {
+		name        string
+		alias       string
+		destination string
+		wantErr     error
+	}{
+		{"invalid_destination", "docs", "/docs", ErrInvalidDestination},
+		{"empty_alias", "", "https://go.dev", ErrInvalidAlias},
+		{"alias_with_slash", "go/docs", "https://go.dev", ErrInvalidAlias},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			service := NewService()
+
+			got := service.Create(tc.alias, tc.destination)
+
+			if !errors.Is(got, tc.wantErr) {
+				t.Errorf("Create(%q, %q) = %v, want %v",
+					tc.alias, tc.destination, got, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestServiceDoesNotSaveDuplicates(t *testing.T) {
+	service := NewService()
+
+	alias := "docs"
+	dest := "https://go.dev/doc/"
+	secondDest := "https://example.com/"
+
+	service.Create(alias, dest)
+
+	if err := service.Create(alias, secondDest); err != ErrAliasAlreadyUsed {
+		t.Error("Should return an error")
+	}
+	got, _ := service.Resolve(alias)
+	if got != dest {
+		t.Error("Should keep the first destination")
+	}
+}
+
+func TestServiceErrorsOnMisingAlias(t *testing.T) {
+	service := NewService()
+	fakeAlias := "docs"
+
+	if _, err := service.Resolve(fakeAlias); err != ErrLinkNotFound {
+		t.Error("Should return a link not found error")
+	}
+
 }

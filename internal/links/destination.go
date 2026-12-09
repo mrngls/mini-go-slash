@@ -3,9 +3,12 @@ package links
 import (
 	"errors"
 	"net/url"
+	"regexp"
 )
 
 var ErrInvalidDestination = errors.New("invalid destination")
+
+var ErrInvalidAlias = errors.New("invalid alias")
 
 func validateDestination(raw string) error {
 	URL, err := url.Parse(raw)
@@ -24,4 +27,12 @@ func validateDestination(raw string) error {
 		return ErrInvalidDestination
 	}
 
+}
+
+func validateAlias(alias string) error {
+	var aliasPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+	if !aliasPattern.MatchString(alias) || alias == "" {
+		return ErrInvalidAlias
+	}
+	return nil
 }
