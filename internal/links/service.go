@@ -7,12 +7,12 @@ var ErrAliasAlreadyUsed = errors.New("alias already used")
 var ErrLinkNotFound = errors.New("link does not exist")
 
 type Service struct {
-	links map[string]string
+	store Store
 }
 
-func NewService() *Service {
+func NewService(store Store) *Service {
 	return &Service{
-		links: make(map[string]string),
+		store: store,
 	}
 }
 
@@ -21,22 +21,15 @@ func (s *Service) Create(alias, destination string) error {
 	if aliasError != nil {
 		return aliasError
 	}
-	_, exists := s.links[alias]
-	if exists {
-		return ErrAliasAlreadyUsed
-	}
 	destError := validateDestination(destination)
 	if destError != nil {
 		return destError
 	}
-	s.links[alias] = destination
-	return nil
+	err := s.store.Insert(alias, destination)
+	return err
 }
 
 func (s *Service) Resolve(alias string) (string, error) {
-	destinatin, exists := s.links[alias]
-	if !exists {
-		return "", ErrLinkNotFound
-	}
-	return destinatin, nil
+	destinatin, err := s.store.Find(alias)
+	return destinatin, err
 }
