@@ -115,3 +115,59 @@ func TestServicePropagatesStoreErrorOnResolve(t *testing.T) {
 		t.Errorf("Create() error = %v, want %v", got, want)
 	}
 }
+
+type storeSpy struct {
+	insertCalls int
+	alias       string
+	destination string
+}
+
+func (s *storeSpy) Insert(alias, destination string) error {
+	s.insertCalls++
+	s.alias = alias
+	s.destination = destination
+	return nil
+}
+
+func (s *storeSpy) Find(alias string) (string, error) {
+	return "", ErrLinkNotFound
+}
+
+func TestServiceCreateDoesNotWriteInvalidDestination(t *testing.T) {
+	store := &storeSpy{}
+	service := NewService(store)
+
+	got := service.Create("docs", "/docs")
+
+	if !errors.Is(got, ErrInvalidDestination) {
+		t.Fatalf("Create() = %v, want %v",
+			got, ErrInvalidDestination)
+	}
+
+	if store.insertCalls != 0 {
+		t.Errorf("Insert() calls = %d, want 0",
+			store.insertCalls)
+	}
+}
+
+func TestServiceCreateCallsStore(t *testing.T) {
+	store := &storeSpy{}
+	service := NewService(store)
+	wantAlias := "docs"
+	wantDest := "https://go.dev/doc/"
+
+	got := service.Create(wantAlias, wantDest)
+
+	if got != nil {
+		t.Error("Should not return an error")
+	}
+	if store.insertCalls != 1 {
+		t.Errorf("Insert() calls = %d, want 1", store.insertCalls)
+	}
+	if store.alias != wantAlias {
+		t.Errorf("Wrong alias, want %q, get %q", wantAlias, store.alias)
+	}
+	if store.destination != wantDest {
+		t.Errorf("Wrong destination, want %q, get %q", wantDest, store.destination)
+	}
+}
