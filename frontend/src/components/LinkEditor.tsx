@@ -26,19 +26,40 @@ export function LinkEditor({ editor, busy, onSubmit, onCancel }: LinkEditorProps
                 <div className="fields">
                     <label>
                         Alias
-                        <input value={alias} onChange={e => setAlias(e.target.value)}
-                            pattern="[A-Za-z0-9_\-]+" required readOnly={editing} disabled={busy}
-                            placeholder="documentation" />
+                        <input
+                            value={alias}
+                            onChange={(e) => setAlias(e.target.value)}
+                            pattern="[A-Za-z0-9_\-]+"
+                            required
+                            readOnly={editing}
+                            disabled={busy}
+                            placeholder="documentation"
+                        />
                     </label>
                     <label>
                         Destination
-                        <input type="url" value={url} onChange={e => setUrl(e.target.value)}
-                            required disabled={busy} placeholder="https://example.com/" />
+                        <input
+                            type="url"
+                            value={url}
+                            onChange={(e) => setUrl(e.target.value)}
+                            required
+                            disabled={busy}
+                            placeholder="https://example.com/"
+                        />
                     </label>
                 </div>
                 <div className="editor-actions">
-                    <button type="button" className="button secondary" onClick={onCancel} disabled={busy}>Annuler</button>
-                    <button type="submit" className="button primary" disabled={busy}>{editing ? 'Enregistrer' : 'Créer'}</button>
+                    <button
+                        type="button"
+                        className="button secondary"
+                        onClick={onCancel}
+                        disabled={busy}
+                    >
+                        Annuler
+                    </button>
+                    <button type="submit" className="button primary" disabled={busy}>
+                        {editing ? 'Enregistrer' : 'Créer'}
+                    </button>
                 </div>
             </form>
         </section>

@@ -16,22 +16,47 @@ export function LinkList({ links, loading, disabled, onEdit, onDelete }: LinkLis
     return (
         <div className="table-wrapper">
             <table aria-label="Raccourcis">
-                <thead><tr><th scope="col">Raccourci</th><th scope="col">Destination</th><th scope="col">Actions</th></tr></thead>
+                <thead>
+                    <tr>
+                        <th scope="col">Raccourci</th>
+                        <th scope="col">Destination</th>
+                        <th scope="col">Actions</th>
+                    </tr>
+                </thead>
                 <tbody>
-                    {links.map(link => (
+                    {links.map((link) => (
                         <tr key={link.alias}>
                             <td>
                                 <a className="shortcut" href={'/' + encodeURIComponent(link.alias)}>
-                                    <span className="shortcut-name">/{link.alias}</span><Icon name="arrow-up-right" className="shortcut-icon" />
+                                    <span className="shortcut-name">/{link.alias}</span>
+                                    <Icon name="arrow-up-right" className="shortcut-icon" />
                                 </a>
                             </td>
                             <td className="destination">
-                                <span className="destination-content"><Icon name="arrow-right" /> <span>{link.url}</span></span>
+                                <span className="destination-content">
+                                    <Icon name="arrow-right" /> <span>{link.url}</span>
+                                </span>
                             </td>
                             <td>
                                 <div className="row-actions">
-                                    <button className="icon-button" aria-label="Modifier" title="Modifier" onClick={() => onEdit(link)} disabled={disabled}><Icon name="edit" /></button>
-                                    <button className="icon-button delete-button" aria-label="Supprimer" title="Supprimer" onClick={() => onDelete(link)} disabled={disabled}><Icon name="trash" /></button>
+                                    <button
+                                        className="icon-button"
+                                        aria-label="Modifier"
+                                        title="Modifier"
+                                        onClick={() => onEdit(link)}
+                                        disabled={disabled}
+                                    >
+                                        <Icon name="edit" />
+                                    </button>
+                                    <button
+                                        className="icon-button delete-button"
+                                        aria-label="Supprimer"
+                                        title="Supprimer"
+                                        onClick={() => onDelete(link)}
+                                        disabled={disabled}
+                                    >
+                                        <Icon name="trash" />
+                                    </button>
                                 </div>
                             </td>
                         </tr>

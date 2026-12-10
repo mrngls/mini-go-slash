@@ -59,9 +59,16 @@ export function useLinks() {
     }
 
     return {
-        links, loading, busy, error, notice, refresh,
-        create: (alias: string, url: string) => mutate(() => createLink(alias, { url }), 'Raccourci créé.'),
-        update: (alias: string, url: string) => mutate(() => updateLink(alias, { url }), 'Raccourci modifié.'),
+        links,
+        loading,
+        busy,
+        error,
+        notice,
+        refresh,
+        create: (alias: string, url: string) =>
+            mutate(() => createLink(alias, { url }), 'Raccourci créé.'),
+        update: (alias: string, url: string) =>
+            mutate(() => updateLink(alias, { url }), 'Raccourci modifié.'),
         remove: (alias: string) => mutate(() => deleteLink(alias), 'Raccourci supprimé.'),
     };
 }
