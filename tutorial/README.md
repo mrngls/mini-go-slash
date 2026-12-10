@@ -654,7 +654,7 @@ curl -i http://localhost:8080/docs
 
 Le navigateur redirige vers la documentation Go. `curl -i` affiche notamment le statut 302 et l'en-tête `Location`. Lancer ces deux commandes dans des terminaux séparés.
 
-## 8. Chi, dépendances externes et API REST (en cours)
+## 8. Chi, dépendances externes et API REST
 
 ### Ajouter une dépendance et comprendre les modules
 
@@ -775,9 +775,193 @@ curl -i -X POST http://localhost:8080/api/links/example \
 curl -i http://localhost:8080/example
 ```
 
+## 9. Inspection des liens et requêtes HTTP sortantes (en cours)
+
+La disponibilité d'un site est distincte de la validité syntaxique de son URL. On va vérifier son statut HTTP avec un client injectable. La création d'un raccourci reste indépendante de cette vérification.
+
+### Créer le service d'inspection
+
+Dans `internal/inspector/inspector.go` :
+
+```go
+package inspector
+
+import (
+    "context"
+    "net/http"
+)
+
+type Inspector struct {
+    client *http.Client
+}
+
+func NewInspector(client *http.Client) *Inspector {
+    return &Inspector{client: client}
+}
+
+func (i *Inspector) Check(ctx context.Context, destination string) (int, error) {
+    return 0, nil
+}
+```
+
+`http.Client` est injectable et réutilisable entre les requêtes. Son transport repose sur l'interface `http.RoundTripper`, ce qui permet de simuler des échanges réseau.
+
+`context.Context` propage l'annulation et les échéances. Dans un futur handler, on pourra transmettre `r.Context()` au service.
+
+#### Comprendre context.Context
+
+Un contexte représente la durée de vie d'une opération et transporte éventuellement des informations liées à la requête, comme un identifiant de traçage. Il s'agit d'une interface de la bibliothèque standard.
+
+| Méthode | Rôle |
+| --- | --- |
+| `ctx.Deadline()` | Retourne l'échéance éventuelle |
+| `ctx.Done()` | Canal fermé lorsque le contexte est annulé |
+| `ctx.Err()` | Retourne la cause de l'annulation, ou nil |
+| `ctx.Value(key)` | Récupère une valeur associée à la requête |
+
+`context.Background()` crée un contexte racine sans délai ni annulation. On peut en dériver un contexte avec `context.WithCancel` ou `context.WithTimeout`.
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+defer cancel()
+
+status, err := inspector.Check(ctx, destination)
+```
+
+Le contexte dérivé est annulé après trois secondes au maximum, ou plus tôt si son parent est annulé. `defer cancel()` libère les ressources associées à l'opération même en cas de retour anticipé.
+
+`http.NewRequestWithContext` transmet ce signal au client HTTP. Si le contexte expire, l'échange peut s'arrêter et l'erreur se reconnaît avec `errors.Is(err, context.DeadlineExceeded)`. Une annulation explicite produit généralement `context.Canceled`. L'annulation est coopérative, donc une fonction doit utiliser le contexte pour pouvoir y réagir.
+
+La convention Go consiste à passer `ctx context.Context` en premier argument des fonctions concernées. Dans un handler HTTP, `r.Context()` porte déjà la durée de vie de la requête entrante. Le transmettre permet d'annuler les appels en aval si la requête se termine. Les valeurs du contexte servent aux informations propres à une requête.
+
+`http.Client.Timeout` limite la durée d'une requête du client. Le contexte permet à l'appelant de partager une échéance entre plusieurs opérations.
+
+### Red — Simuler un serveur HTTP distant
+
+Dans `internal/inspector/inspector_test.go` :
+
+```go
+package inspector
+
+import (
+    "context"
+    "net/http"
+    "net/http/httptest"
+    "testing"
+)
+
+func TestCheckHTTPStatus(t *testing.T) {
+    for _, want := range []int{http.StatusOK, http.StatusNotFound} {
+        t.Run(http.StatusText(want), func(t *testing.T) {
+            server := httptest.NewServer(http.HandlerFunc(
+                func(w http.ResponseWriter, r *http.Request) {
+                    if r.Method != http.MethodGet {
+                        t.Errorf("method = %q, want GET", r.Method)
+                    }
+                    w.WriteHeader(want)
+                },
+            ))
+            defer server.Close()
+
+            client := server.Client()
+            inspector := NewInspector(client)
+
+            got, err := inspector.Check(context.Background(), server.URL+"/docs")
+            if err != nil {
+                t.Fatalf("Check() error = %v, want nil", err)
+            }
+            if got != want {
+                t.Errorf("status = %d, want %d", got, want)
+            }
+        })
+    }
+}
+```
+
+`httptest.NewServer` démarre un serveur local sur un port libre. Le client fait une véritable requête HTTP vers ce serveur contrôlé par le test. `defer server.Close()` libère ses ressources.
+
+Avec la version de Go de ce projet, `httptest.NewTestServer(t, handler)` constitue également une option utilisant un réseau simulé en mémoire par défaut et fermant le serveur à la fin du test.
+
+#### Déroulement de TestCheckHTTPStatus
+
+1. La boucle parcourt les statuts attendus 200 et 404. `range` renvoie l'indice et la valeur, et `_` ignore l'indice.
+2. `t.Run(http.StatusText(want), ...)` crée un sous-test nommé d'après chaque statut.
+3. `httptest.NewServer` reçoit un `http.Handler`. `http.HandlerFunc` adapte la fonction anonyme à cette interface en lui fournissant la méthode `ServeHTTP`. La fonction capture la valeur de `want` et écrit ce statut dans la réponse.
+4. Chaque serveur possède sa propre URL locale, avec un port choisi automatiquement. `server.Client()` retourne un client HTTP configuré pour dialoguer avec lui.
+5. `inspector.Check(context.Background(), server.URL+"/docs")` réalise un GET vers le serveur de test une fois l'implémentation terminée.
+6. Les assertions distinguent une erreur de transport d'une réponse HTTP reçue. Même une réponse 404 doit produire `err == nil`.
+7. Le serveur est fermé à la sortie du sous-test grâce à `defer server.Close()`.
+
+```mermaid
+sequenceDiagram
+    participant T as Test
+    participant I as Inspector
+    participant S as Serveur de test
+    T->>S: NewServer(handler)
+    T->>I: Check(ctx, URL)
+    I->>S: GET /docs
+    S-->>I: HTTP 404
+    I-->>T: (404, nil)
+```
+
+`httptest.NewRequest` avec `NewRecorder` permet de tester directement un handler entrant. `httptest.NewServer` permet à un vrai client HTTP de dialoguer avec un service distant simulé et teste ainsi la couche réseau sortante.
+
+### Green — Envoyer la requête
+
+Implémenter la méthode `Check` avec les primitives suivantes :
+
+- `http.NewRequestWithContext(ctx, http.MethodGet, destination, nil)` prépare une requête sortante.
+- `i.client.Do(req)` envoie la requête et retourne une réponse ou une erreur.
+- `defer resp.Body.Close()` libère le corps de la réponse après un appel réussi.
+- `resp.StatusCode` contient le statut HTTP.
+
+Une réponse 404 est une réponse HTTP valide et `Client.Do` peut donc retourner `nil` comme erreur. Une panne réseau retourne une erreur. Le contrat de `Check` est de conserver cette distinction.
+
+Toujours vérifier `err` avant d'accéder à `resp`. Lors d'une panne réseau, `resp` peut être `nil`. Retourner alors `0, err`, puisqu'aucun statut HTTP n'a été reçu. Placer `defer resp.Body.Close()` après la vérification de l'erreur. Les arguments et le receiver de l'appel différé sont évalués immédiatement, donc accéder à `resp.Body` avant de traiter l'erreur peut déclencher un panic.
+
+Pour le futur client réel, choisir un délai maximal explicite avec `&http.Client{Timeout: 3 * time.Second}`.
+
+### Simuler une panne de transport
+
+Ajouter l'import `errors` et les éléments suivants au fichier de test :
+
+```go
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+    return f(r)
+}
+
+func TestCheckNetworkError(t *testing.T) {
+    want := errors.New("network unavailable")
+    client := &http.Client{
+        Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+            return nil, want
+        }),
+    }
+
+    inspector := NewInspector(client)
+    _, got := inspector.Check(context.Background(), "https://example.com/docs")
+
+    if !errors.Is(got, want) {
+        t.Errorf("Check() error = %v, want %v", got, want)
+    }
+}
+```
+
+Ici, un type fonction implémente une interface grâce à sa méthode `RoundTrip`. Le client ne contacte aucun serveur externe pendant le test. Il enveloppe l'erreur de transport, que `errors.Is` permet de retrouver.
+
+```sh
+go test -race -count=1 ./...
+```
+
+Avant d'exposer l'inspection aux entrées utilisateur, définir une politique explicite des destinations réseau que le serveur peut contacter (y compris après une redirection) pour prévenir les SSRF. Cette étape travaille avec des serveurs de test et des transports simulés.
+
+La prochaine partie ajoute la récupération du favicon depuis le HTML.
+
 ## Étapes à venir
 
-- Inspection de liens et appels HTTP sortants. Distinguer validation syntaxique et accessibilité, tester un service distant avec `httptest.NewServer` et un transport simulé, récupérer le favicon lorsqu'il est disponible.
+- Récupérer le favicon et définir l'intégration de l'inspection dans l'application.
 - Outillage. Écrire le Makefile, configurer `gopls`, `goimports` et `golangci-lint`, apprendre les commandes de couverture et de build.
 - Tests end-to-end. Construire l'application et une interface web simple, puis démarrer le vrai binaire dans une suite Playwright qui crée un raccourci et suit sa redirection.
 - Reprendre `go-slash` et suivre une requête à travers son architecture.
