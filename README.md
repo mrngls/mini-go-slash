@@ -33,6 +33,7 @@ make check
 - [x] API de création de raccourcis en JSON
 - [x] Inspection HTTP des URL et doubles de test réseau
 - [x] Makefile et commandes Go
-- [ ] Formatage et lint avec golangci-lint (en cours)
-- [ ] Interface web, build et tests E2E Playwright
+- [x] Formatage et lint avec golangci-lint
+- [ ] Interface web intégrée au binaire Go (en cours)
+- [ ] Tests E2E Playwright
 - [ ] Favicons et intégration de l'inspection (reportés)

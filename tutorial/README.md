@@ -1061,7 +1061,7 @@ Ajouter les fichiers générés au `.gitignore` :
 
 Exercice, écrire le Makefile et exécuter `make check`, `make build`, `make test-race` et `make cover`. La prochaine étape remplacera le formatage simple par une configuration commune de formatter et de lint avec golangci-lint.
 
-## 11. Golangci-lint, formatage et configuration de l'éditeur (en cours)
+## 11. Golangci-lint, formatage et configuration de l'éditeur
 
 Golangci-lint rassemble plusieurs analyseurs Go et des formatteurs dans une seule commande. On utilise sa version v2.15.0, comme dans `go-slash`.
 
@@ -1187,8 +1187,159 @@ Installer l'extension Go officielle et `gopls` via la commande **Go: Install/Upd
 
 Le formatage de l'éditeur passe par gopls et l'organisation des imports. Le lint utilise le même binaire local et la même configuration que Make.
 
+## 12. Interface web et build autonome (en cours)
+
+On ajoute une page HTML minimale permettant de créer un raccourci via l'API existante et de suivre sa redirection. L'interface sera directement incluse dans le binaire Go avec `embed`, pour que l'exécutable soit utilisable depuis n'importe quel dossier.
+
+### Red — Tester la page d'accueil
+
+Ajouter dans `internal/handler/handler_test.go` :
+
+```go
+func TestHome(t *testing.T) {
+    req := httptest.NewRequest(http.MethodGet, "/", nil)
+    rec := httptest.NewRecorder()
+
+    NewHandler(linkServiceStub{}).Routes().ServeHTTP(rec, req)
+
+    if got := rec.Code; got != http.StatusOK {
+        t.Errorf("status = %d, want %d", got, http.StatusOK)
+    }
+    if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+        t.Errorf("Content-Type = %q, want text/html; charset=utf-8", got)
+    }
+    if !strings.Contains(rec.Body.String(), `<form id="create-link">`) {
+        t.Errorf("home body = %q, want link creation form", rec.Body.String())
+    }
+}
+```
+
+Le test échoue tant que la route `GET /` n'existe pas.
+
+### Green — Ajouter le formulaire HTML
+
+Créer `internal/handler/web/index.html` :
+
+```html
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mini Go Slash</title>
+    <style>
+        body { font-family: system-ui; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+        label { display: block; margin-top: 1rem; }
+        input { box-sizing: border-box; width: 100%; padding: .6rem; }
+        button { margin-top: 1rem; padding: .6rem 1rem; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Mini Go Slash</h1>
+        <form id="create-link">
+            <label for="alias">Alias</label>
+            <input id="alias" required>
+
+            <label for="destination">Destination</label>
+            <input id="destination" type="url" required>
+
+            <button type="submit">Créer le raccourci</button>
+        </form>
+        <p id="message" role="status"></p>
+        <a id="shortcut" hidden></a>
+    </main>
+    <script>
+        const form = document.getElementById("create-link");
+        const message = document.getElementById("message");
+        const shortcut = document.getElementById("shortcut");
+        const button = form.querySelector("button");
+
+        form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const alias = document.getElementById("alias").value;
+            const destination = document.getElementById("destination").value;
+            const path = encodeURIComponent(alias);
+
+            message.textContent = "";
+            shortcut.hidden = true;
+            button.disabled = true;
+
+            try {
+                const response = await fetch("/api/links/" + path, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ url: destination })
+                });
+
+                if (!response.ok) {
+                    message.textContent = await response.text();
+                    return;
+                }
+
+                message.textContent = "Raccourci créé.";
+                shortcut.href = "/" + path;
+                shortcut.textContent = "/" + alias;
+                shortcut.hidden = false;
+            } catch {
+                message.textContent = "Service indisponible.";
+            } finally {
+                button.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
+```
+
+Le JavaScript intercepte la soumission du formulaire, transmet le JSON à l'API `POST /api/links/{alias}` avec `fetch`, puis affiche le lien créé ou l'erreur renvoyée. Les labels du formulaire et le texte du lien permettront de cibler les éléments dans les futurs tests Playwright.
+
+### Intégrer les ressources au binaire
+
+Dans `internal/handler/home.go` :
+
+```go
+package handler
+
+import (
+    _ "embed"
+    "net/http"
+)
+
+//go:embed web/index.html
+var homePage []byte
+
+func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
+    w.Header().Set("Content-Type", "text/html; charset=utf-8")
+    _, _ = w.Write(homePage)
+}
+```
+
+`//go:embed` est une directive du compilateur. Elle lit le fichier au moment du build et initialise `homePage` avec son contenu. Le chemin est relatif au package, donc ici à `internal/handler`. L'import vide `_ "embed"` est obligatoire lorsqu'on utilise la directive avec une variable `[]byte` ou `string`. Go peut également intégrer plusieurs fichiers avec `embed.FS`.
+
+Enregistrer la route d'accueil dans `Routes()` :
+
+```go
+r.Get("/", h.home)
+```
+
+Les routes déjà présentes de redirection et de création restent utilisables. L'écriture de la page donne une réponse HTML 200.
+
+### Vérifier l'application complète
+
+```sh
+make fmt
+make check
+make build
+./bin/mini-go-slash
+```
+
+Ouvrir `http://127.0.0.1:8080/`, créer un alias avec le formulaire et cliquer sur le lien généré. L'interface et l'API fonctionnent sur le même serveur.
+
+La prochaine étape automatise ce parcours avec Playwright en démarrant le binaire construit et en vérifiant la redirection dans Chromium.
+
 ## Étapes à venir
 
-- Tests end-to-end. Construire l'application et une interface web simple, puis démarrer le vrai binaire dans une suite Playwright qui crée un raccourci et suit sa redirection.
+- Tests end-to-end. Démarrer le vrai binaire dans une suite Playwright qui crée un raccourci et suit sa redirection.
 - Récupérer les favicons et définir l'intégration de l'inspection dans l'application (reporté).
 - Reprendre `go-slash` et suivre une requête à travers son architecture.
