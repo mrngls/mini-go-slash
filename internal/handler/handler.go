@@ -29,6 +29,7 @@ func NewHandler(links LinkService) *Handler {
 
 func (h *Handler) Routes() http.Handler {
 	r := chi.NewRouter()
+	frontend := embeddedFrontend()
 
 	r.Get("/{alias}", h.redirect)
 	r.Post("/api/links/{alias}", h.create)
@@ -36,7 +37,8 @@ func (h *Handler) Routes() http.Handler {
 	r.Get("/api/links/{alias}", h.get)
 	r.Put("/api/links/{alias}", h.update)
 	r.Delete("/api/links/{alias}", h.delete)
-	r.Get("/", h.home)
+	r.Get("/", frontend.ServeHTTP)
+	r.Get("/assets/*", frontend.ServeHTTP)
 
 	return r
 }

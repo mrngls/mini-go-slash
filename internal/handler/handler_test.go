@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/mrngls/mini-go-slash/internal/links"
 )
@@ -106,17 +107,43 @@ func TestCreateLink(t *testing.T) {
 }
 
 func TestHome(t *testing.T) {
+	files := fstest.MapFS{"index.html": {Data: []byte(`<div id="root"></div>`)}}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
 
-	NewHandler(linkServiceStub{}).Routes().ServeHTTP(rec, req)
+	newFrontendHandler(files).ServeHTTP(rec, req)
 
 	if got := rec.Code; got != http.StatusOK {
 		t.Errorf("status = %d, want %d", got, http.StatusOK)
 	}
 
-	if !strings.Contains(rec.Body.String(), `<form id="create-link">`) {
-		t.Errorf("home body = %q, want link creation form", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `<div id="root">`) {
+		t.Errorf("home body = %q, want React root", rec.Body.String())
+	}
+}
+
+func TestFrontendAsset(t *testing.T) {
+	const script = `console.log("hello");`
+	files := fstest.MapFS{"assets/app.js": {Data: []byte(script)}}
+	for _, tc := range []struct {
+		path       string
+		wantStatus int
+	}{
+		{"/assets/app.js", http.StatusOK},
+		{"/assets/missing.js", http.StatusNotFound},
+		{"/", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rec := httptest.NewRecorder()
+			newFrontendHandler(files).ServeHTTP(rec, req)
+			if got := rec.Code; got != tc.wantStatus {
+				t.Fatalf("status = %d, want %d", got, tc.wantStatus)
+			}
+			if tc.wantStatus == http.StatusOK && rec.Body.String() != script {
+				t.Errorf("body = %q, want %q", rec.Body.String(), script)
+			}
+		})
 	}
 }
 
