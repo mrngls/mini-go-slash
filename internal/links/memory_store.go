@@ -1,6 +1,10 @@
 package links
 
-import "sync"
+import (
+	"slices"
+	"strings"
+	"sync"
+)
 
 type MemoryStore struct {
 	mu    sync.RWMutex
@@ -54,4 +58,18 @@ func (s *MemoryStore) Delete(alias string) error {
 	}
 	delete(s.links, alias)
 	return nil
+}
+
+func (s *MemoryStore) List() ([]Link, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	items := []Link{}
+	for alias, destination := range s.links {
+		items = append(items, Link{alias, destination})
+	}
+	slices.SortFunc(items, func(a, b Link) int {
+		return strings.Compare(a.Alias, b.Alias)
+	})
+	return items, nil
 }

@@ -2,6 +2,7 @@ package links
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -109,5 +110,69 @@ func TestMemoryStoreDeleteMissing(t *testing.T) {
 
 	if err := store.Delete(alias); !errors.Is(err, ErrLinkNotFound) {
 		t.Errorf("Delete(%q) = %v, want ErrLinkNotFound", alias, err)
+	}
+}
+
+func TestMemoryStoreListEmpty(t *testing.T) {
+	store := NewMemoryStore()
+	slice, err := store.List()
+
+	if err != nil {
+		t.Fatalf("List()= %v, want nil", err)
+	}
+	var emptySlice []Link
+	if !slices.Equal(slice, emptySlice) {
+		t.Errorf("List() on empty should give empty slice, got %q", slice)
+	}
+}
+
+func TestMemoryStoreListExisting(t *testing.T) {
+	store := NewMemoryStore()
+
+	aliasFirstAlpha := "a"
+	dest1 := "https://example.com/"
+	aliasSecondAlpha := "b"
+	dest2 := "https://example.com/"
+	aliasThirdAlpha := "c"
+	dest3 := "https://example.com/"
+	if err := store.Insert(aliasFirstAlpha, dest1); err != nil {
+		t.Fatalf("Insert() = %v, want nil", err)
+	}
+	if err := store.Insert(aliasThirdAlpha, dest3); err != nil {
+		t.Fatalf("Insert() = %v, want nil", err)
+	}
+	if err := store.Insert(aliasSecondAlpha, dest3); err != nil {
+		t.Fatalf("Insert() = %v, want nil", err)
+	}
+
+	slice, err := store.List()
+
+	if err != nil {
+		t.Fatalf("List()= %v, want nil", err)
+	}
+	want := []Link{{aliasFirstAlpha, dest1}, {aliasSecondAlpha, dest2}, {aliasThirdAlpha, dest3}}
+	if !slices.Equal(slice, want) {
+		t.Errorf("List() on empty should give empty slice, got %q", slice)
+	}
+}
+
+func TestMemoryStoreChangingSlice(t *testing.T) {
+	store := NewMemoryStore()
+	alias := "docs"
+	dest := "https://go.dev/doc/"
+
+	if err := store.Insert(alias, dest); err != nil {
+		t.Fatalf("Insert() = %v, want nil", err)
+	}
+
+	slice, err := store.List()
+	if err != nil {
+		t.Fatalf("List()= %v, want nil", err)
+	}
+	slice[0] = Link{"wrongAlias", dest}
+	newSlice, _ := store.List()
+	want := []Link{{alias, dest}}
+	if !slices.Equal(newSlice, want) {
+		t.Errorf("Changing Slice should not change value in storage: %q", newSlice)
 	}
 }
