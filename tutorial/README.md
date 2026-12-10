@@ -1620,19 +1620,22 @@ make check
 make test-race
 ```
 
-## 15. CRUD — Service et API REST (en cours)
+## 15. CRUD — Service et API REST (en cours : DTO et test d'intégration)
 
 ### Étendre le service
 
 Après le stockage, ajouter les signatures suivantes à `Service` dans `internal/links/service.go` :
 
 ```go
+func (s *Service) Get(alias string) (Link, error)
 func (s *Service) List() ([]Link, error)
 func (s *Service) Update(alias, destination string) error
 func (s *Service) Delete(alias string) error
 ```
 
 Le service applique les règles métier. `Update` valide l'alias et la destination avant d'appeler le stockage. `Delete` valide l'alias avant de le supprimer. `List` transmet le résultat du stockage. Les erreurs du stockage sont propagées.
+
+`Get` et `Resolve` utilisent tous deux `Store.Find`. `Resolve` renvoie uniquement la destination pour la redirection, tandis que `Get` renvoie un `Link` pour la consultation via l'API. Il n'est pas nécessaire d'ajouter de méthode au store à ce stade.
 
 ### Exercices de service
 
@@ -1646,8 +1649,10 @@ Le service applique les règles métier. `Update` valide l'alias et la destinati
 | Update d'un alias absent | ErrLinkNotFound |
 | Delete d'un lien | Resolve renvoie ErrLinkNotFound |
 | Delete avec un alias invalide | ErrInvalidAlias |
+| Delete d'un alias absent | ErrLinkNotFound |
+| Get d'un lien existant ou absent | Link complet ou ErrLinkNotFound |
 | List | Tous les liens du stockage, dans leur ordre |
-| List, Update et Delete sur un failingStore | Propagation de l'erreur de stockage |
+| Get, List, Update et Delete sur un failingStore | Propagation de l'erreur de stockage |
 
 Exercice complémentaire, étendre `storeSpy` avec un compteur d'appels à Update et vérifier qu'une entrée invalide ne déclenche aucune écriture.
 
@@ -1666,6 +1671,8 @@ Compléter `LinkService` dans le package handler et adapter le stub HTTP avec le
 
 PUT modifie une destination existante, et un alias inconnu renvoie 404. DELETE renvoie également 404 pour un alias absent. Les erreurs métier continuent de passer par `writeLinkError`.
 
+`GET /api/links/{alias}` sert à récupérer les données d'un lien (par exemple pour préremplir un formulaire de modification), sans déclencher de redirection. `GET /{alias}` conserve son comportement de navigation.
+
 Enregistrer les quatre nouvelles routes dans `Routes()` :
 
 ```go
@@ -1675,7 +1682,9 @@ r.Put("/api/links/{alias}", h.update)
 r.Delete("/api/links/{alias}", h.delete)
 ```
 
-### DTO et sérialisation JSON
+### DTO et sérialisation JSON — exercice restant
+
+Pour l'instant, les handlers GET encodent directement `links.Link` : les champs JSON portent donc les noms `Alias` et `Destination`. Les tests unitaires couvrent ce comportement temporaire. L'exercice consiste à introduire le DTO puis à adapter les tests au contrat public `alias` / `url`.
 
 Dans `internal/handler`, représenter les liens de l'API avec un DTO :
 
@@ -1688,11 +1697,11 @@ type linkResponse struct {
 
 Le modèle métier `links.Link` contient `Alias` et `Destination`. Le DTO expose les champs `alias` et `url` attendus par le frontend. Pour une réponse contenant plusieurs liens, construire une slice de DTO non nil, même si elle est vide.
 
-Avant d'encoder une réponse, définir `Content-Type` à `application/json`, puis appeler `json.NewEncoder(w).Encode(value)`. Traiter l'éventuelle erreur d'écriture. PUT peut réutiliser le DTO de requête de POST, avec la destination dans le champ `url`.
+Le helper `writeJSON` définit `Content-Type` avant d'encoder la réponse. La première écriture du corps envoie implicitement le statut 200, donc il ne faut pas appeler `WriteHeader` après `Encode`. Si l'encodage échoue pendant l'écriture, l'erreur est journalisée, car la réponse peut déjà être partiellement envoyée. PUT réutilise le DTO de requête de POST, avec la destination dans le champ `url`.
 
-### Red — Tester la liste
+### Red — Adapter le test de la liste au DTO
 
-Dans le stub du handler, ajouter `list func() ([]links.Link, error)` et la méthode `List` correspondante, ainsi que les autres méthodes nécessaires pour satisfaire l'interface. Ajouter ce test dans `handler_test.go` :
+Le stub du handler et les tests des nouvelles routes sont déjà en place. Adapter le test existant `TestListLinks` au nouveau contrat JSON, en s'inspirant des assertions suivantes :
 
 ```go
 func TestListLinks(t *testing.T) {
@@ -1726,9 +1735,9 @@ func TestListLinks(t *testing.T) {
 }
 ```
 
-L'implémentation vide de `list` fait échouer le test. Encoder ensuite les DTO dans la réponse JSON et rendre le test vert.
+Le test adapté échouera tant que `list` encode le modèle métier directement. Encoder ensuite les DTO dans la réponse JSON et rendre le test vert. Faire de même pour `TestGetLink`.
 
-### Exercices HTTP
+### Tests HTTP réalisés
 
 - Tester une liste vide, dont le corps JSON doit représenter `[]`, et une panne de stockage (500).
 - Tester GET d'un lien, ainsi que le 404 quand il est absent.
