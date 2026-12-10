@@ -12,5 +12,6 @@
   "go.alternateTools": {
     "golangci-lint-v2": "${workspaceFolder}/.local/bin/golangci-lint"
   },
-  "go.testOnSave": true
+  "go.testOnSave": true,
+  "makefile.configureOnOpen": false
 }
