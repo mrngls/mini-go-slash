@@ -53,10 +53,6 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
 
 }
 
-type createLinkRequest struct {
-	URL string `json:"url"`
-}
-
 var ErrInvalidJSON = errors.New("bad request")
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -108,10 +104,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		writeLinkError(w, err)
 		return
 	}
-	if items == nil {
-		items = []links.Link{}
+	linkResponseItems := make([]linkResponse, 0, len(items))
+	for _, link := range items {
+		linkResponseItems = append(linkResponseItems, toLinkResponse(link))
 	}
-	writeJSON(w, items)
+	writeJSON(w, linkResponseItems)
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +118,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		writeLinkError(w, err)
 		return
 	}
-	writeJSON(w, link)
+	writeJSON(w, toLinkResponse(link))
 }
 
 func writeJSON(w http.ResponseWriter, value any) {

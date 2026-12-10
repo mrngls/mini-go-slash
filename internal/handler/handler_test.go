@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -124,10 +124,15 @@ func TestListLinks(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		list []links.Link
+		want []map[string]string
 	}{
-		{"links", []links.Link{{Alias: "docs", Destination: "https://go.dev/"}, {Alias: "example", Destination: "https://example.com/"}}},
-		{"empty", []links.Link{}},
-		{"nil", nil},
+		{
+			name: "links",
+			list: []links.Link{{Alias: "docs", Destination: "https://go.dev/"}, {Alias: "example", Destination: "https://example.com/"}},
+			want: []map[string]string{{"alias": "docs", "url": "https://go.dev/"}, {"alias": "example", "url": "https://example.com/"}},
+		},
+		{"empty", []links.Link{}, []map[string]string{}},
+		{"nil", nil, []map[string]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service := linkServiceStub{list: func() ([]links.Link, error) { return tc.list, nil }}
@@ -141,12 +146,12 @@ func TestListLinks(t *testing.T) {
 			if got := rec.Header().Get("Content-Type"); got != "application/json" {
 				t.Errorf("Content-Type = %q, want application/json", got)
 			}
-			var got []links.Link
+			var got []map[string]string
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatalf("decode response: %v", err)
 			}
-			if got == nil || !slices.Equal(got, tc.list) {
-				t.Errorf("body = %s, want non-null JSON array containing %v", rec.Body.String(), tc.list)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("body = %s, want %v", rec.Body.String(), tc.want)
 			}
 		})
 	}
@@ -186,12 +191,13 @@ func TestGetLink(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "application/json" {
 		t.Errorf("Content-Type = %q, want application/json", got)
 	}
-	var got links.Link
+	var got map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if got != want {
-		t.Errorf("body = %v, want %v", got, want)
+	wantBody := map[string]string{"alias": "docs", "url": "https://go.dev/"}
+	if !reflect.DeepEqual(got, wantBody) {
+		t.Errorf("body = %v, want %v", got, wantBody)
 	}
 	if calls != 1 {
 		t.Errorf("Get() calls = %d, want 1", calls)
