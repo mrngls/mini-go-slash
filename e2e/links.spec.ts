@@ -1,24 +1,61 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 
-test('crée et suit un raccourci', async ({ page, baseURL }) => {
+test('cycle de vie complet d’un raccourci', async ({ page, baseURL }) => {
     const alias = 'e2e-' + randomUUID();
-    const destination = new URL('/?e2e=destination', baseURL).href;
+    const initialURL = new URL('/?e2e=initial', baseURL).href;
+    const updatedURL = new URL('/?e2e=updated', baseURL).href;
+    const path = '/' + alias;
+    const table = page.getByRole('table', { name: 'Raccourcis' });
+    const shortcut = page.getByRole('link', { name: path, exact: true });
+    const row = table.getByRole('row').filter({ has: shortcut });
+    const seed = table.getByRole('link', { name: '/docs', exact: true });
 
     await page.goto('/');
+    await expect(seed).toBeVisible();
+    await expect(row).toHaveCount(0);
 
-    await page.getByLabel('Alias').fill(alias);
-    await page.getByLabel('Destination').fill(destination);
-    await page.getByRole('button', {
-        name: 'Créer le raccourci'
-    }).click();
+    await test.step('création, liste et redirection', async () => {
+        await page.getByRole('button', { name: 'Créer un raccourci' }).click();
+        await page.getByLabel('Alias', { exact: true }).fill(alias);
+        await page.getByLabel('Destination', { exact: true }).fill(initialURL);
+        await page.getByRole('button', { name: 'Créer', exact: true }).click();
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(initialURL);
+        await expect(seed).toBeVisible();
+        await shortcut.click();
+        await expect(page).toHaveURL(initialURL);
+        await expect(row).toContainText(initialURL);
+    });
 
-    await expect(page.getByRole('status')).toHaveText('Raccourci créé.');
+    await test.step('modification, liste et nouvelle redirection', async () => {
+        await row.getByRole('button', { name: 'Modifier' }).click();
+        await expect(page.getByLabel('Alias', { exact: true })).toHaveValue(alias);
+        await expect(page.getByLabel('Destination', { exact: true })).toHaveValue(initialURL);
+        await page.getByLabel('Destination', { exact: true }).fill(updatedURL);
+        await page.getByRole('button', { name: 'Enregistrer' }).click();
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText(updatedURL);
+        await expect(row).not.toContainText(initialURL);
+        await expect(seed).toBeVisible();
+        await shortcut.click();
+        await expect(page).toHaveURL(updatedURL);
+        await expect(row).toContainText(updatedURL);
+    });
 
-    const shortcut = page.getByRole('link', { name: '/' + alias });
+    await test.step('suppression, liste et absence de redirection', async () => {
+        await row.getByRole('button', { name: 'Supprimer' }).click();
+        await expect(row).toHaveCount(0);
+        await expect(seed).toBeVisible();
+        await page.reload();
+        await expect(seed).toBeVisible();
+        await expect(row).toHaveCount(0);
 
-    await expect(shortcut).toBeVisible();
-    await shortcut.click();
-
-    await expect(page).toHaveURL(destination);
+        const response = await page.goto(path);
+        expect(response?.status()).toBe(404);
+        await expect(page).toHaveURL(new URL(path, baseURL).href);
+        await page.goto('/');
+        await expect(seed).toBeVisible();
+        await expect(row).toHaveCount(0);
+    });
 });

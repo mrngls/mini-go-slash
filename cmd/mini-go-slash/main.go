@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"log"
+	"net"
 	"net/http"
 
 	"github.com/mrngls/mini-go-slash/internal/handler"
@@ -21,5 +22,11 @@ func main() {
 
 	h := handler.NewHandler(service)
 
-	log.Fatal(http.ListenAndServe(*addr, h.Routes()))
+	listener, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	log.Printf("Mini Go Slash : http://%s", listener.Addr())
+	log.Fatal(http.Serve(listener, h.Routes()))
 }
