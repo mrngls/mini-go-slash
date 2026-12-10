@@ -9,8 +9,8 @@ Le [tutoriel](tutorial/README.md) reprend les étapes du projet, les notions Go 
 Go 1.27.3 (version du module).
 
 ```sh
-go mod download
-go run ./cmd/mini-go-slash
+make setup
+make dev
 ```
 
 Le serveur écoute sur `127.0.0.1:8080`. Le raccourci `/docs` redirige vers la documentation Go. L'API `POST /api/links/{alias}` permet de créer d'autres raccourcis.
@@ -18,9 +18,10 @@ Le serveur écoute sur `127.0.0.1:8080`. Le raccourci `/docs` redirige vers la d
 ## Tests
 
 ```sh
-go test ./...
-go test -v ./...
-go test -race ./...
+make test
+make test-race
+make cover
+make check
 ```
 
 ## Roadmap
@@ -30,6 +31,8 @@ go test -race ./...
 - [x] Synchronisation des accès et race detector
 - [x] Serveur HTTP, redirection et routeur Chi
 - [x] API de création de raccourcis en JSON
-- [ ] Inspection des URL et récupération des favicons (en cours)
-- [ ] Makefile, formatage et lint avec golangci-lint
+- [x] Inspection HTTP des URL et doubles de test réseau
+- [x] Makefile et commandes Go
+- [ ] Formatage et lint avec golangci-lint (en cours)
 - [ ] Interface web, build et tests E2E Playwright
+- [ ] Favicons et intégration de l'inspection (reportés)

@@ -775,7 +775,7 @@ curl -i -X POST http://localhost:8080/api/links/example \
 curl -i http://localhost:8080/example
 ```
 
-## 9. Inspection des liens et requêtes HTTP sortantes (en cours)
+## 9. Inspection des liens et requêtes HTTP sortantes
 
 La disponibilité d'un site est distincte de la validité syntaxique de son URL. On va vérifier son statut HTTP avec un client injectable. La création d'un raccourci reste indépendante de cette vérification.
 
@@ -957,11 +957,238 @@ go test -race -count=1 ./...
 
 Avant d'exposer l'inspection aux entrées utilisateur, définir une politique explicite des destinations réseau que le serveur peut contacter (y compris après une redirection) pour prévenir les SSRF. Cette étape travaille avec des serveurs de test et des transports simulés.
 
-La prochaine partie ajoute la récupération du favicon depuis le HTML.
+La découverte des favicons et l'intégration de l'inspection sont reportées. On passe à l'outillage du projet.
+
+## 10. Makefile et commandes Go
+
+Un Makefile définit des cibles à exécuter et leurs dépendances. GNU Make peut aussi décider si un fichier doit être reconstruit en fonction de ses prérequis. Dans un projet Go, il sert notamment à donner des points d'entrée simples et reproductibles pour le développement, les tests et le build.
+
+### Syntaxe d'une règle
+
+```makefile
+check: vet test
+	go mod tidy -diff
+```
+
+- `check` est le nom de la cible.
+- `vet` et `test` sont ses prérequis, exécutés avant sa recette.
+- La deuxième ligne est la recette, précédée d'une véritable tabulation.
+
+`.PHONY` déclare les cibles qui représentent des actions, afin qu'un fichier portant le même nom ne les rende pas à jour. `.DEFAULT_GOAL` choisit la cible exécutée par `make` sans argument.
+
+### Écrire le premier Makefile
+
+Créer un fichier `Makefile` à la racine du projet :
+
+```makefile
+.DEFAULT_GOAL := check
+
+APP := mini-go-slash
+PKG := ./cmd/$(APP)
+BIN := bin/$(APP)
+
+.PHONY: setup dev build test test-race cover fmt vet check
+
+setup:
+	go mod download
+
+dev:
+	go run $(PKG)
+
+build:
+	mkdir -p bin
+	go build -o $(BIN) $(PKG)
+
+test:
+	go test ./...
+
+test-race:
+	go test -race ./...
+
+cover:
+	go test -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out
+
+fmt:
+	go fmt ./...
+
+vet:
+	go vet ./...
+
+check: vet test
+	go mod tidy -diff
+```
+
+Une affectation `:=` évalue sa valeur immédiatement. `?=` définit une valeur par défaut si la variable n'est pas déjà définie. `$(APP)` lit une variable Make. Dans une recette, écrire `$$` pour transmettre un dollar au shell.
+
+### Utiliser les cibles
+
+| Cible | Rôle |
+| --- | --- |
+| `make setup` | Télécharger les dépendances du module |
+| `make dev` | Compiler et lancer temporairement l'application |
+| `make build` | Produire l'exécutable `bin/mini-go-slash` |
+| `make test` | Tester tous les packages du module |
+| `make test-race` | Tester avec le détecteur de data races |
+| `make cover` | Générer et afficher la couverture des tests |
+| `make fmt` | Formater les fichiers Go |
+| `make vet` | Rechercher certains problèmes par analyse statique |
+| `make check` | Exécuter les tests, vet et vérifier les fichiers du module |
+
+```sh
+make -n check
+make setup
+make check
+make build
+./bin/mini-go-slash
+```
+
+`make -n` affiche les recettes qui seraient exécutées. `go build` produit un binaire exécutable. `go run` compile un binaire temporaire et le lance immédiatement. `go mod tidy -diff` affiche les changements qui seraient nécessaires et échoue si les fichiers du module sont désynchronisés.
+
+Pour visualiser la couverture dans le navigateur :
+
+```sh
+make cover
+go tool cover -html=coverage.out
+```
+
+Ajouter les fichiers générés au `.gitignore` :
+
+```gitignore
+/bin/
+/coverage.out
+```
+
+Exercice, écrire le Makefile et exécuter `make check`, `make build`, `make test-race` et `make cover`. La prochaine étape remplacera le formatage simple par une configuration commune de formatter et de lint avec golangci-lint.
+
+## 11. Golangci-lint, formatage et configuration de l'éditeur (en cours)
+
+Golangci-lint rassemble plusieurs analyseurs Go et des formatteurs dans une seule commande. On utilise sa version v2.15.0, comme dans `go-slash`.
+
+### Choisir les outils
+
+| Outil | Rôle |
+| --- | --- |
+| `gofmt` | Formatage officiel Go |
+| `goimports` | Formatage standard et organisation automatique des imports |
+| `gofumpt` | Formatage plus strict que gofmt |
+| `gopls` | Serveur de langage utilisé par l'éditeur pour la navigation, le formatage et les diagnostics |
+| `golangci-lint` | Exécution coordonnée des linters et des formatteurs |
+
+Pour maintenir une convention commune avec `go-slash`, choisir `goimports` dans la configuration du projet.
+
+### Configurer les linters
+
+Créer `.golangci.yaml` à la racine :
+
+```yaml
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - nilerr
+
+formatters:
+  enable:
+    - goimports
+```
+
+Les linters standard incluent `errcheck` (erreurs ignorées), `govet` (constructions suspectes), `staticcheck`, `ineffassign` et `unused`. On ajoute `bodyclose` pour vérifier la fermeture des corps de réponses HTTP et `nilerr` pour repérer certains retours d'erreur incohérents.
+
+### Installer un outil à une version précise
+
+Ajouter au Makefile :
+
+```makefile
+LINTER_VERSION := v2.15.0
+LINTER := .local/bin/golangci-lint
+
+tools: $(LINTER)
+
+$(LINTER): Makefile
+	mkdir -p .local/bin
+	GOBIN="$(CURDIR)/.local/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINTER_VERSION)
+```
+
+`go install package@version` installe un exécutable à la version demandée indépendamment des dépendances de l'application. La commande avec un suffixe de version ne modifie pas `go.mod` ni `go.sum`. `GOBIN` détermine le dossier d'installation.
+
+`tools` est une cible phony. Le chemin `$(LINTER)` est une vraie cible de fichier. Make déclenche son installation lorsque le binaire manque ou que le Makefile, son prérequis, est plus récent.
+
+Ajouter `tools` et `lint` à `.PHONY`, puis remplacer les cibles concernées :
+
+```makefile
+setup: tools
+	go mod download
+
+fmt: tools
+	./$(LINTER) fmt
+
+lint: tools
+	./$(LINTER) run ./...
+
+check: lint test
+	go mod tidy -diff
+```
+
+La cible `vet` peut être conservée pour un lancement manuel, puisque `govet` est déjà exécuté par golangci-lint lors de `make check`.
+
+Ajouter `/.local/` à `.gitignore` pour exclure le binaire téléchargé.
+
+### Exécuter et interpréter les diagnostics
+
+```sh
+make tools
+.local/bin/golangci-lint version
+.local/bin/golangci-lint config verify
+make fmt
+make lint
+make check
+```
+
+`golangci-lint fmt` applique le formatage. `golangci-lint run` analyse le code et signale également les violations de formatage. `make check` sert de contrôle global avant un commit ou dans une CI.
+
+Deux diagnostics concrets rencontrés dans le projet :
+
+- `errcheck` détecte l'erreur ignorée de `service.Create(alias, dest)` dans le test de doublon. Vérifier cette erreur avec `t.Fatalf` avant de poursuivre le test.
+- `errcheck` détecte le résultat ignoré de `resp.Body.Close()`. Dans le cas d'un corps de réponse HTTP utilisé uniquement pour son statut, on peut explicitement ignorer cette erreur de fermeture :
+
+```go
+defer func() {
+    _ = resp.Body.Close()
+}()
+```
+
+Pour une opération dont l'erreur peut affecter le résultat, la traiter explicitement. Corriger les diagnostics, puis relancer `make check` jusqu'à ce qu'il passe.
+
+### Configurer VS Code
+
+Installer l'extension Go officielle et `gopls` via la commande **Go: Install/Update Tools**. Dans `.vscode/settings.json`, on peut reprendre les réglages de `go-slash` :
+
+```json
+{
+  "[go]": {
+    "editor.defaultFormatter": "golang.go",
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "explicit"
+    }
+  },
+  "go.formatTool": "default",
+  "go.lintOnSave": "package",
+  "go.lintTool": "golangci-lint-v2",
+  "go.alternateTools": {
+    "golangci-lint-v2": "${workspaceFolder}/.local/bin/golangci-lint"
+  },
+  "go.testOnSave": true
+}
+```
+
+Le formatage de l'éditeur passe par gopls et l'organisation des imports. Le lint utilise le même binaire local et la même configuration que Make.
 
 ## Étapes à venir
 
-- Récupérer le favicon et définir l'intégration de l'inspection dans l'application.
-- Outillage. Écrire le Makefile, configurer `gopls`, `goimports` et `golangci-lint`, apprendre les commandes de couverture et de build.
 - Tests end-to-end. Construire l'application et une interface web simple, puis démarrer le vrai binaire dans une suite Playwright qui crée un raccourci et suit sa redirection.
+- Récupérer les favicons et définir l'intégration de l'inspection dans l'application (reporté).
 - Reprendre `go-slash` et suivre une requête à travers son architecture.
