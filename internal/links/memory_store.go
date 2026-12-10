@@ -33,3 +33,25 @@ func (s *MemoryStore) Find(alias string) (string, error) {
 	}
 	return destination, nil
 }
+
+func (s *MemoryStore) Update(alias, destination string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, exists := s.links[alias]
+	if !exists {
+		return ErrLinkNotFound
+	}
+	s.links[alias] = destination
+	return nil
+}
+
+func (s *MemoryStore) Delete(alias string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, exists := s.links[alias]
+	if !exists {
+		return ErrLinkNotFound
+	}
+	delete(s.links, alias)
+	return nil
+}
