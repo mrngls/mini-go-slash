@@ -96,6 +96,18 @@ func (s failingStore) Find(alias string) (string, error) {
 	return "", s.err
 }
 
+func (s failingStore) Update(alias, destination string) error {
+	return s.err
+}
+
+func (s failingStore) Delete(alias string) error {
+	return s.err
+}
+
+func (s failingStore) List() ([]Link, error) {
+	return nil, s.err
+}
+
 func TestServicePropagatesStoreErrorOnCreate(t *testing.T) {
 	want := errors.New("storage unavailable")
 
@@ -135,6 +147,18 @@ func (s *storeSpy) Insert(alias, destination string) error {
 
 func (s *storeSpy) Find(alias string) (string, error) {
 	return "", ErrLinkNotFound
+}
+
+func (s *storeSpy) Update(alias, destination string) error {
+	return nil
+}
+
+func (s *storeSpy) Delete(alias string) error {
+	return ErrLinkNotFound
+}
+
+func (s *storeSpy) List() ([]Link, error) {
+	return nil, nil
 }
 
 func TestServiceCreateDoesNotWriteInvalidDestination(t *testing.T) {
