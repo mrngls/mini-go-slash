@@ -1857,14 +1857,93 @@ make build
 make e2e
 ```
 
-### Pour la suite
+### Périmètre du MVP
 
-Les prochaines évolutions porteront sur les métadonnées des liens (inspection, favicon) et sur la qualité et le déploiement. On conservera cette base frontend ; le design pourra être ajusté dans les composants et le CSS.
+Le CRUD, la redirection et le frontend sont fonctionnels. Avant un déploiement durable, il reste à automatiser les contrôles, ajouter une persistance SQLite (le store mémoire perd ses données au redémarrage), puis configurer Docker, Caddy et le DNS local. Les métadonnées de liens et favicons sont des évolutions après MVP. L'application reste réservée à un usage local tant qu'elle n'intègre pas de contrôle d'accès.
+
+## 18. GitHub Actions et hooks Git (en cours)
+
+Le Makefile reste la source de vérité : les mêmes commandes doivent fonctionner à la main, dans GitHub Actions et dans les hooks Git.
+
+### Exercice 1 — compléter les outils de qualité frontend
+
+Installer des versions compatibles avec Node 24 et TypeScript 6 (vérifiées sur une copie de travail) :
+
+```sh
+npm install --save-dev --save-exact eslint@10.4.1 @eslint/js@10.0.1 typescript-eslint@8.61.0 eslint-plugin-react-hooks@7.1.1 prettier@3.8.4
+```
+
+ESLint analyse les règles de code, Prettier le format et `tsc --noEmit` vérifie les types. Créer `eslint.config.mjs` à la racine :
+
+```js
+import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
+import tseslint from 'typescript-eslint';
+import reactHooks from 'eslint-plugin-react-hooks';
+
+export default defineConfig([
+    {
+        files: ['frontend/**/*.{ts,tsx}', 'e2e/**/*.ts', 'playwright.config.ts'],
+        extends: [js.configs.recommended, tseslint.configs.recommended],
+    },
+    {
+        files: ['frontend/src/**/*.{ts,tsx}'],
+        extends: [reactHooks.configs.flat.recommended],
+    },
+]);
+```
+
+Ajouter `.prettierrc.json` (`singleQuote: true`, `tabWidth: 4`, `printWidth: 100`, `trailingComma: "all"`) et les scripts npm `lint`, `format` et `format:check`. Le lint cible `frontend`, `e2e` et `playwright.config.ts`. Les deux scripts Prettier ciblent `"frontend/**/*.{ts,tsx,css,html,json}" "e2e/**/*.ts" playwright.config.ts eslint.config.mjs`, avec respectivement `--write` et `--check`.
+
+Le contrôle de format échoue initialement : exécuter `npm run format` une fois, puis vérifier `npm run lint`, `npm run format:check`, `make frontend-typecheck`. Versionner `package.json` et `package-lock.json` ensemble.
+
+### Exercice 2 — rendre les contrôles locaux non destructifs
+
+Ajouter `fmt-check` (golangci-lint `fmt --diff` et `npm run format:check`), `frontend-lint` (`npm run lint`), compléter `fmt` (`npm run format`) et faire dépendre `check` des cibles `fmt-check`, `lint`, `frontend-lint`, `test`, `frontend-typecheck`. Conserver `go mod tidy -diff` dans la recette de `check`. Déclarer les nouvelles cibles dans `.PHONY`.
+
+`fmt` corrige les fichiers ; `fmt-check` les contrôle sans les modifier. `go mod tidy -diff` échoue si des changements de modules sont nécessaires, sans réécrire `go.mod` ou `go.sum`. Vérifier `make check`, puis mal formater temporairement un fichier et vérifier que le contrôle échoue. Corriger avec `make fmt`.
+
+### Exercice 3 — écrire la CI
+
+Créer `.github/workflows/ci.yml`. Un workflow regroupe les événements déclencheurs, les jobs et leurs steps. Les actions `uses:` réutilisent des actions versionnées, les étapes `run:` exécutent des commandes. Pour commencer, utiliser un seul job Linux (`ubuntu-latest`) avec un timeout de 15 minutes et des permissions `contents: read`.
+
+Déclencher sur push vers `main`, pull_request et workflow_dispatch. Initialiser les étapes suivantes : checkout (`actions/checkout@v7`), Go (`actions/setup-go@v7` avec `go-version-file: go.mod`), Node (`actions/setup-node@v7` avec `node-version: '24'` et `cache: npm`). Les versions des bibliothèques proviennent de `go.mod`/`go.sum` et `package-lock.json`.
+
+Puis exécuter dans l'ordre :
+
+1. `make setup` (dépendances et outils).
+2. `make check` (format, lint, tests, types et modules).
+3. `make test-race`.
+4. `make build` (frontend et backend).
+5. `npx playwright install --with-deps chromium`.
+6. `make e2e` (le webServer de Playwright reconstruit aussi le binaire et démarre le vrai serveur).
+
+En cas d'échec, publier `playwright-report/` et `test-results/` avec `actions/upload-artifact@v7`, `if: failure()` et `if-no-files-found: ignore`. Les rapports sont des artefacts de CI, pas des fichiers à commiter. Ne pas utiliser de secrets pour les jobs de test. Les contrôles ne doivent pas modifier le dépôt.
+
+Après avoir versionné et poussé le workflow, observer l'onglet Actions et vérifier les logs. Provoquer un échec sur une branche de test (par exemple une erreur de formatage), puis corriger : la CI doit passer de rouge à vert. Quand le workflow fonctionne, définir son check comme requis pour la branche main si les règles GitHub du dépôt le permettent.
+
+### Exercice 4 — hook pre-commit natif
+
+Créer `.githooks/pre-commit` :
+
+```sh
+#!/bin/sh
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+make check
+```
+
+Rendre le fichier exécutable (`chmod +x .githooks/pre-commit`) et activer le dossier pour le dépôt local : `git config --local core.hooksPath .githooks`. Versionner le script, sans écrire dans `.git/hooks`. Chaque clone doit activer la configuration locale. On ajoutera éventuellement une cible `make hooks-install` pour simplifier cette étape.
+
+Tester le hook avec `./.githooks/pre-commit`. Un code de sortie non nul bloque le commit. On ne lance pas de formatage automatique, de modification du lockfile ou de `git add` depuis un hook ; corriger explicitement le code, puis recommiter. Le hook vérifie le working tree et n'est pas une garantie en cas de staging partiel. La CI valide ce qui est réellement commité, et reste la protection de référence.
+
+Les tests E2E et le race detector restent dans la CI pour préserver des commits rapides. Un hook local est contournable (`git commit --no-verify`) : ce n'est pas un substitut à la CI.
 
 ## Étapes à venir
 
-1. **Inspection et favicons.** Intégrer le service Inspector à l'API, récupérer les favicons et afficher les métadonnées dans le frontend. Tester les appels sortants et définir les règles d'accès réseau.
-2. **Qualité et automatisation.** Ajouter les contrôles de formatage, lint, tests, race detector, cohérence des modules, typecheck et builds backend/frontend dans GitHub Actions, puis les tests E2E. Configurer des hooks de pre-commit pour les tests, le lint, le formatage et la cohérence des modules (`go mod tidy -diff`), avec les vérifications frontend pertinentes.
-3. **Déploiement local.** Écrire un Dockerfile multi-stage et un Compose, configurer Caddy comme reverse proxy et un DNS local pour accéder aux raccourcis en conditions réelles.
+1. **Persistance SQLite.** Implémenter `Store` avec `database/sql`, migrations, tests d'intégration et conservation des liens après redémarrage.
+2. **Déploiement local.** Dockerfile multi-stage, Compose, volume persistant, Caddy, DNS local (pas d'exposition publique sans contrôle d'accès).
 
-Le projet servira ensuite de référence pour reprendre `go-slash`.
+### Évolutions après MVP
+
+- **Inspection et favicons.** Intégrer le service Inspector, récupérer les métadonnées et les favicons, les afficher dans le frontend, tester les appels sortants et définir les règles d'accès réseau.
