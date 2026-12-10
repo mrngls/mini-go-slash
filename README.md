@@ -6,14 +6,14 @@ Le [tutoriel](tutorial/README.md) reprend les étapes du projet, les notions Go 
 
 ## Démarrage
 
-Go 1.27.3 (version du module).
+Go 1.27.3 (version du module) et Node.js 24.
 
 ```sh
 make setup
 make dev
 ```
 
-Le serveur écoute sur `127.0.0.1:8080`. La page d'accueil permet de créer des raccourcis. Le raccourci `/docs` redirige vers la documentation Go. Le binaire se construit avec `make build`.
+Le serveur affiche son adresse au démarrage (`http://127.0.0.1:8080` par défaut). La page d'accueil React permet de créer, consulter, modifier et supprimer des raccourcis. Le raccourci `/docs` redirige vers la documentation Go. `make build` construit le frontend et le binaire Go autonome. Pour travailler sur le frontend avec rechargement à chaud, lancer `make frontend-dev` dans un autre terminal (le backend doit tourner).
 
 ## Tests
 
@@ -39,8 +39,7 @@ make e2e
 - [x] Interface web intégrée au binaire Go
 - [x] Tests E2E Playwright
 - [x] CRUD Store, Service et API REST (DTO et test d'intégration)
-- [ ] CRUD dans l'UI
-- [ ] Frontend TypeScript dédié
+- [x] CRUD dans l'UI et frontend React/TypeScript (Vite)
 - [ ] Inspection des liens et affichage des favicons
 - [ ] GitHub Actions et hooks de pre-commit
 - [ ] Docker, Caddy et DNS local

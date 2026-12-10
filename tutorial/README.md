@@ -1782,12 +1782,89 @@ make test-race
 
 La prochaine étape ajoutera au formulaire HTML la liste des liens, leur modification et leur suppression, puis couvrira le parcours CRUD avec Playwright.
 
+## 16–17. CRUD dans le frontend React/TypeScript
+
+Les étapes 16 et 17 sont fusionnées : nous abandonnons le HTML/JavaScript inline pour éviter de développer deux fois le CRUD. L'interface reste volontairement sobre ; ses fonctionnalités, sa gestion de l'état et son client HTTP sont indépendants du design.
+
+### Organisation et responsabilités
+
+```text
+frontend/
+├── index.html
+├── vite.config.ts
+├── tsconfig.json
+└── src/
+    ├── main.tsx
+    ├── App.tsx
+    ├── api/links.ts
+    ├── hooks/useLinks.ts
+    ├── components/
+    │   ├── Header.tsx
+    │   ├── Icon.tsx
+    │   ├── LinkEditor.tsx
+    │   └── LinkList.tsx
+    └── styles.css
+```
+
+- `api/links.ts` définit le DTO TypeScript `Link` (`alias`, `url`), les opérations HTTP et `ApiError`. Les requêtes vérifient `response.ok`, encodent l'alias et distinguent les réponses JSON des réponses sans contenu (`204`). Le typage TypeScript n'effectue pas de validation du JSON à l'exécution : le contrat est établi par les tests du backend.
+- `useLinks` charge la liste, gère les erreurs, l'état de chargement et les mutations. Après un POST, PUT ou DELETE réussi, il recharge la liste depuis le serveur, source de vérité. Une mutation réussie n'est pas présentée comme échouée si le rafraîchissement échoue.
+- `App` compose les composants et choisit le mode création ou modification. `LinkEditor` est un formulaire contrôlé réutilisé pour les deux modes ; l'alias est en lecture seule en modification, puisqu'il identifie le lien dans l'API. `LinkList` reçoit les données et les callbacks en props : elle ne fait pas de requêtes.
+- `styles.css` contient les règles visuelles. Les composants peuvent évoluer sans réécrire le client API ni les opérations métier.
+
+On garde un seul `package.json` et un seul lockfile à la racine pour Vite, React, TypeScript et Playwright. Le `tsconfig.json` active notamment `strict`, et `tsc --noEmit` vérifie le typage indépendamment du bundler.
+
+### Intégrer le frontend au serveur Go
+
+Vite compile le frontend en `internal/handler/web/dist/` (ignoré par Git). Le bundle n'a pas besoin d'un serveur Node en production.
+
+Dans `home.go`, la directive `//go:embed all:web` embarque les fichiers générés dans le binaire Go. Le placeholder `web/.gitkeep` permet toujours de compiler les tests Go avant le build frontend. `fs.Sub` fournit une vue enracinée dans `web/dist`. `http.FileServerFS` sert l'index à `/` et les ressources à `/assets/*`. Si le frontend n'a pas été construit, `/` répond 503 avec un message explicite ; les endpoints API restent utilisables. Aucun fallback SPA ne doit intercepter `/{alias}`, réservé aux redirections.
+
+Les tests Go injectent un `fstest.MapFS` dans `newFrontendHandler` : on peut vérifier les fichiers statiques et leurs erreurs sans dépendre des artefacts générés. Le test E2E utilise le vrai bundle et l'application complète.
+
+### Développement et build
+
+```sh
+make setup            # outils Go + go mod download + npm ci
+make dev              # build frontend, puis serveur Go sur :8080
+make frontend-dev     # autre terminal : serveur Vite avec HMR sur :5173
+make frontend-typecheck
+make frontend-build
+make build            # frontend puis binaire Go autonome
+```
+
+En développement, le proxy Vite transmet `/api/links` et les URL de raccourcis au backend local. Le navigateur peut ainsi utiliser les mêmes chemins relatifs qu'en production, sans configuration CORS. `make check` inclut le typecheck TypeScript.
+
+Le serveur crée son listener avec `net.Listen`, affiche l'adresse HTTP réellement ouverte, puis appelle `http.Serve`. Le lien est directement accessible depuis le terminal. Le composant `Icon` centralise les SVG utilisés pour les actions sans ajouter de dépendance ; les boutons icônes conservent leurs noms accessibles.
+
+### Test E2E — un seul scénario de cycle de vie
+
+Dans `e2e/links.spec.ts`, on regroupe le parcours dans trois `test.step` lisibles, avec un alias unique pour ne pas dépendre des autres exécutions. Les destinations sont des URL locales distinctes, afin de vérifier les redirections sans dépendre d'un site tiers.
+
+| Étape | Assertions |
+| --- | --- |
+| Create | Le lien apparaît dans la liste avec sa destination, et le clic redirige vers celle-ci. |
+| Update | La liste présente la nouvelle URL, l'ancienne disparaît, et le lien redirige vers la nouvelle destination. |
+| Delete | Le lien disparaît de la liste, y compris après rechargement, et l'accès à l'alias renvoie 404 sans redirection. |
+
+Chaque étape vérifie aussi la présence du lien initial `/docs`. Playwright lance `make build` puis le vrai binaire Go. Les locators accessibles (`getByRole`, `getByLabel`) résistent aux changements de CSS. Les assertions attendent les mises à jour asynchrones sans utiliser de délais fixes.
+
+Le parcours a été vérifié dans un navigateur réel sur le binaire construit, avec un 404 HTTP après suppression. L'exécution du runner Playwright depuis la session de développement reste à confirmer : le lancement des navigateurs headless est bloqué par les permissions macOS de cette session.
+
+```sh
+make check
+make test-race
+make build
+make e2e
+```
+
+### Pour la suite
+
+Les prochaines évolutions porteront sur les métadonnées des liens (inspection, favicon) et sur la qualité et le déploiement. On conservera cette base frontend ; le design pourra être ajusté dans les composants et le CSS.
+
 ## Étapes à venir
 
-1. **CRUD UI.** Ajouter une liste éditable dans l'interface existante, puis étendre les tests Playwright.
-2. **Frontend TypeScript dédié.** Organiser le frontend dans son propre dossier, utiliser React et Vite, définir un client API typé, ajouter des composants et améliorer l'interface. Intégrer le build frontend au binaire Go.
-3. **Inspection et favicons.** Intégrer le service Inspector à l'API, récupérer les favicons et afficher les métadonnées dans le frontend. Tester les appels sortants et définir les règles d'accès réseau.
-4. **Qualité et automatisation.** Ajouter les contrôles de formatage, lint, tests, race detector, cohérence des modules, typecheck et builds backend/frontend dans GitHub Actions, puis les tests E2E. Configurer des hooks de pre-commit pour les tests, le lint, le formatage et la cohérence des modules (`go mod tidy -diff`), avec les vérifications frontend pertinentes.
-5. **Déploiement local.** Écrire un Dockerfile multi-stage et un Compose, configurer Caddy comme reverse proxy et un DNS local pour accéder aux raccourcis en conditions réelles.
+1. **Inspection et favicons.** Intégrer le service Inspector à l'API, récupérer les favicons et afficher les métadonnées dans le frontend. Tester les appels sortants et définir les règles d'accès réseau.
+2. **Qualité et automatisation.** Ajouter les contrôles de formatage, lint, tests, race detector, cohérence des modules, typecheck et builds backend/frontend dans GitHub Actions, puis les tests E2E. Configurer des hooks de pre-commit pour les tests, le lint, le formatage et la cohérence des modules (`go mod tidy -diff`), avec les vérifications frontend pertinentes.
+3. **Déploiement local.** Écrire un Dockerfile multi-stage et un Compose, configurer Caddy comme reverse proxy et un DNS local pour accéder aux raccourcis en conditions réelles.
 
 Le projet servira ensuite de référence pour reprendre `go-slash`.
