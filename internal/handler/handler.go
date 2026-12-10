@@ -26,6 +26,7 @@ func (h *Handler) Routes() http.Handler {
 
 	r.Get("/{alias}", h.redirect)
 	r.Post("/api/links/{alias}", h.create)
+	r.Get("/", h.home)
 
 	return r
 }

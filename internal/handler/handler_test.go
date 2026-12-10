@@ -79,3 +79,18 @@ func TestCreateLink(t *testing.T) {
 		t.Errorf("Create() calls = %d, want 1", calls)
 	}
 }
+
+func TestHome(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+
+	NewHandler(linkServiceStub{}).Routes().ServeHTTP(rec, req)
+
+	if got := rec.Code; got != http.StatusOK {
+		t.Errorf("status = %d, want %d", got, http.StatusOK)
+	}
+
+	if !strings.Contains(rec.Body.String(), `<form id="create-link">`) {
+		t.Errorf("home body = %q, want link creation form", rec.Body.String())
+	}
+}
