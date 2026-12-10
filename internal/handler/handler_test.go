@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +14,7 @@ import (
 
 type linkServiceStub struct {
 	resolve func(alias string) (string, error)
+	get     func(alias string) (links.Link, error)
 	create  func(alias string, destination string) error
 	update  func(alias, destination string) error
 	delete  func(alias string) error
@@ -19,6 +23,10 @@ type linkServiceStub struct {
 
 func (s linkServiceStub) Resolve(alias string) (string, error) {
 	return s.resolve(alias)
+}
+
+func (s linkServiceStub) Get(alias string) (links.Link, error) {
+	return s.get(alias)
 }
 
 func (s linkServiceStub) Create(alias string, destination string) error {
@@ -109,5 +117,182 @@ func TestHome(t *testing.T) {
 
 	if !strings.Contains(rec.Body.String(), `<form id="create-link">`) {
 		t.Errorf("home body = %q, want link creation form", rec.Body.String())
+	}
+}
+
+func TestListLinks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		list []links.Link
+	}{
+		{"links", []links.Link{{Alias: "docs", Destination: "https://go.dev/"}, {Alias: "example", Destination: "https://example.com/"}}},
+		{"empty", []links.Link{}},
+		{"nil", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := linkServiceStub{list: func() ([]links.Link, error) { return tc.list, nil }}
+			req := httptest.NewRequest(http.MethodGet, "/api/links", nil)
+			rec := httptest.NewRecorder()
+			NewHandler(service).Routes().ServeHTTP(rec, req)
+
+			if got := rec.Code; got != http.StatusOK {
+				t.Fatalf("status = %d, want %d", got, http.StatusOK)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+			var got []links.Link
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if got == nil || !slices.Equal(got, tc.list) {
+				t.Errorf("body = %s, want non-null JSON array containing %v", rec.Body.String(), tc.list)
+			}
+		})
+	}
+}
+
+func TestListLinksStoreError(t *testing.T) {
+	service := linkServiceStub{list: func() ([]links.Link, error) { return nil, errors.New("storage unavailable") }}
+	req := httptest.NewRequest(http.MethodGet, "/api/links", nil)
+	rec := httptest.NewRecorder()
+	NewHandler(service).Routes().ServeHTTP(rec, req)
+
+	if got := rec.Code; got != http.StatusInternalServerError {
+		t.Errorf("status = %d, want %d", got, http.StatusInternalServerError)
+	}
+	if got := rec.Body.String(); got != "internal server error\n" {
+		t.Errorf("body = %q, want %q", got, "internal server error\n")
+	}
+}
+
+func TestGetLink(t *testing.T) {
+	want := links.Link{Alias: "docs", Destination: "https://go.dev/"}
+	calls := 0
+	service := linkServiceStub{get: func(alias string) (links.Link, error) {
+		calls++
+		if alias != want.Alias {
+			t.Errorf("Get() alias = %q, want %q", alias, want.Alias)
+		}
+		return want, nil
+	}}
+	req := httptest.NewRequest(http.MethodGet, "/api/links/docs", nil)
+	rec := httptest.NewRecorder()
+	NewHandler(service).Routes().ServeHTTP(rec, req)
+
+	if got := rec.Code; got != http.StatusOK {
+		t.Fatalf("status = %d, want %d", got, http.StatusOK)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+	var got links.Link
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got != want {
+		t.Errorf("body = %v, want %v", got, want)
+	}
+	if calls != 1 {
+		t.Errorf("Get() calls = %d, want 1", calls)
+	}
+}
+
+func TestGetLinkErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{"missing_alias", links.ErrLinkNotFound, http.StatusNotFound},
+		{"store_error", errors.New("storage unavailable"), http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := linkServiceStub{get: func(alias string) (links.Link, error) { return links.Link{}, tc.err }}
+			req := httptest.NewRequest(http.MethodGet, "/api/links/docs", nil)
+			rec := httptest.NewRecorder()
+			NewHandler(service).Routes().ServeHTTP(rec, req)
+			if got := rec.Code; got != tc.wantStatus {
+				t.Errorf("status = %d, want %d", got, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestUpdateLink(t *testing.T) {
+	const destination = "https://go.dev/doc/"
+	for _, tc := range []struct {
+		name       string
+		body       string
+		err        error
+		wantStatus int
+		wantCalls  int
+	}{
+		{"success", `{"url":"https://go.dev/doc/"}`, nil, http.StatusNoContent, 1},
+		{"invalid_json", `{`, nil, http.StatusBadRequest, 0},
+		{"invalid_alias", `{"url":"https://go.dev/doc/"}`, links.ErrInvalidAlias, http.StatusBadRequest, 1},
+		{"invalid_destination", `{"url":"https://go.dev/doc/"}`, links.ErrInvalidDestination, http.StatusBadRequest, 1},
+		{"missing_alias", `{"url":"https://go.dev/doc/"}`, links.ErrLinkNotFound, http.StatusNotFound, 1},
+		{"store_error", `{"url":"https://go.dev/doc/"}`, errors.New("storage unavailable"), http.StatusInternalServerError, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			service := linkServiceStub{update: func(alias, url string) error {
+				calls++
+				if alias != "docs" || url != destination {
+					t.Errorf("Update(%q, %q), want (%q, %q)", alias, url, "docs", destination)
+				}
+				return tc.err
+			}}
+			req := httptest.NewRequest(http.MethodPut, "/api/links/docs", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			NewHandler(service).Routes().ServeHTTP(rec, req)
+			if got := rec.Code; got != tc.wantStatus {
+				t.Errorf("status = %d, want %d", got, tc.wantStatus)
+			}
+			if calls != tc.wantCalls {
+				t.Errorf("Update() calls = %d, want %d", calls, tc.wantCalls)
+			}
+			if tc.wantStatus == http.StatusNoContent && rec.Body.Len() != 0 {
+				t.Errorf("body = %q, want empty body", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestDeleteLink(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{"success", nil, http.StatusNoContent},
+		{"invalid_alias", links.ErrInvalidAlias, http.StatusBadRequest},
+		{"missing_alias", links.ErrLinkNotFound, http.StatusNotFound},
+		{"store_error", errors.New("storage unavailable"), http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			service := linkServiceStub{delete: func(alias string) error {
+				calls++
+				if alias != "docs" {
+					t.Errorf("Delete() alias = %q, want %q", alias, "docs")
+				}
+				return tc.err
+			}}
+			req := httptest.NewRequest(http.MethodDelete, "/api/links/docs", nil)
+			rec := httptest.NewRecorder()
+			NewHandler(service).Routes().ServeHTTP(rec, req)
+			if got := rec.Code; got != tc.wantStatus {
+				t.Errorf("status = %d, want %d", got, tc.wantStatus)
+			}
+			if calls != 1 {
+				t.Errorf("Delete() calls = %d, want 1", calls)
+			}
+			if tc.wantStatus == http.StatusNoContent && rec.Body.Len() != 0 {
+				t.Errorf("body = %q, want empty body", rec.Body.String())
+			}
+		})
 	}
 }

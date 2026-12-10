@@ -34,6 +34,14 @@ func (s *Service) Resolve(alias string) (string, error) {
 	return destinatin, err
 }
 
+func (s *Service) Get(alias string) (Link, error) {
+	destination, err := s.store.Find(alias)
+	if err != nil {
+		return Link{}, err
+	}
+	return Link{Alias: alias, Destination: destination}, nil
+}
+
 func (s *Service) List() ([]Link, error) {
 	return s.store.List()
 }

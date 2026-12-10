@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -11,6 +12,7 @@ import (
 
 type LinkService interface {
 	Resolve(alias string) (string, error)
+	Get(alias string) (links.Link, error)
 	Create(alias, destination string) error
 	List() ([]links.Link, error)
 	Update(alias, destination string) error
@@ -31,6 +33,7 @@ func (h *Handler) Routes() http.Handler {
 	r.Get("/{alias}", h.redirect)
 	r.Post("/api/links/{alias}", h.create)
 	r.Get("/api/links", h.list)
+	r.Get("/api/links/{alias}", h.get)
 	r.Put("/api/links/{alias}", h.update)
 	r.Delete("/api/links/{alias}", h.delete)
 	r.Get("/", h.home)
@@ -100,14 +103,31 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	slice, err := h.links.List()
+	items, err := h.links.List()
 	if err != nil {
 		writeLinkError(w, err)
+		return
 	}
+	if items == nil {
+		items = []links.Link{}
+	}
+	writeJSON(w, items)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	alias := r.PathValue("alias")
+	link, err := h.links.Get(alias)
+	if err != nil {
+		writeLinkError(w, err)
+		return
+	}
+	writeJSON(w, link)
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 
-	if err := json.NewEncoder(w).Encode(slice); err != nil {
-		writeLinkError(w, err)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("write JSON response: %v", err)
 	}
-	w.WriteHeader(http.StatusOK)
 }
