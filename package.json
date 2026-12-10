@@ -5,14 +5,22 @@
     "test:e2e": "playwright test",
     "frontend:dev": "vite frontend",
     "frontend:build": "vite build frontend",
-    "frontend:typecheck": "tsc -p frontend/tsconfig.json --noEmit"
+    "frontend:typecheck": "tsc -p frontend/tsconfig.json --noEmit",
+    "lint": "eslint frontend e2e playwright.config.ts",
+    "format": "prettier --write \"frontend/**/*.{ts,tsx,css,html,json}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.mjs .prettierrc.json \".github/workflows/*.yml\"",
+    "format:check": "prettier --check \"frontend/**/*.{ts,tsx,css,html,json}\" \"e2e/**/*.ts\" playwright.config.ts eslint.config.mjs .prettierrc.json \".github/workflows/*.yml\""
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@playwright/test": "1.61.1",
     "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
+    "eslint": "10.4.1",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "prettier": "3.8.4",
     "typescript": "6.0.3",
+    "typescript-eslint": "8.61.0",
     "vite": "8.0.16"
   },
   "dependencies": {
