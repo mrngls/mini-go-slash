@@ -13,15 +13,25 @@ $(LINTER): Makefile
 	mkdir -p .local/bin
 	GOBIN="$(CURDIR)/.local/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINTER_VERSION)
 
-.PHONY: setup dev build test test-race cover fmt vet check tools lint e2e-setup e2e
+.PHONY: setup dev build frontend-dev frontend-build frontend-typecheck test test-race cover fmt vet check tools lint e2e-setup e2e
 
 setup: tools
 	go mod download
+	npm ci
 
-dev:
+frontend-dev:
+	npm run frontend:dev
+
+frontend-build: frontend-typecheck
+	npm run frontend:build
+
+frontend-typecheck:
+	npm run frontend:typecheck
+
+dev: frontend-build
 	go run $(PKG)
 
-build:
+build: frontend-build
 	mkdir -p bin
 	go build -o $(BIN) $(PKG)
 
@@ -44,7 +54,7 @@ vet:
 lint: tools
 	./$(LINTER) run ./...
 
-check: lint test
+check: lint test frontend-typecheck
 	go mod tidy -diff
 
 e2e-setup:
