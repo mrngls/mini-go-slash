@@ -33,3 +33,29 @@ func (s *Service) Resolve(alias string) (string, error) {
 	destinatin, err := s.store.Find(alias)
 	return destinatin, err
 }
+
+func (s *Service) List() ([]Link, error) {
+	return s.store.List()
+}
+
+func (s *Service) Update(alias, destination string) error {
+	aliasError := validateAlias(alias)
+	if aliasError != nil {
+		return aliasError
+	}
+	destError := validateDestination(destination)
+	if destError != nil {
+		return destError
+	}
+	err := s.store.Update(alias, destination)
+	return err
+}
+
+func (s *Service) Delete(alias string) error {
+	aliasError := validateAlias(alias)
+	if aliasError != nil {
+		return aliasError
+	}
+	err := s.store.Delete(alias)
+	return err
+}

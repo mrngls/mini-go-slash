@@ -199,3 +199,64 @@ func TestServiceCreateCallsStore(t *testing.T) {
 		t.Errorf("Wrong destination, want %q, get %q", wantDest, store.destination)
 	}
 }
+
+func TestServiceUpdate(t *testing.T) {
+	service := NewService(NewMemoryStore())
+
+	alias := "docs"
+	want := "https://go.dev/doc/"
+
+	if err := service.Create(alias, "https://old/dest"); err != nil {
+		t.Fatalf("Create(%q, %q) = %v, want nil", alias, want, err)
+	}
+
+	if err := service.Update(alias, want); err != nil {
+		t.Fatalf("Update(%q, %q) = %v, want nil", alias, want, err)
+	}
+
+	got, err := service.Resolve(alias)
+
+	if err != nil {
+		t.Fatalf("Resolve(%q) error = %v, want nil", alias, err)
+	}
+
+	if got != want {
+		t.Errorf("Resolve(%q) = %q, want %q", alias, got, want)
+	}
+}
+
+func TestServiceNotUpdateInvalidArgs(t *testing.T) {
+	service := NewService(NewMemoryStore())
+
+	alias := "docs"
+	dest := "https://go.dev/doc/"
+	badAlias := "?"
+	badDest := "test"
+
+	if err := service.Update(badAlias, dest); !errors.Is(err, ErrInvalidAlias) {
+		t.Fatalf("Update(%q, %q) = %v, want ErrInvalidAlias", badAlias, dest, err)
+	}
+
+	if err := service.Update(alias, badDest); !errors.Is(err, ErrInvalidDestination) {
+		t.Fatalf("Update(%q, %q) = %v, want ErrInvalidDestination", alias, badDest, err)
+	}
+}
+
+func TestServiceDelete(t *testing.T) {
+	service := NewService(NewMemoryStore())
+
+	alias := "docs"
+	dest := "https://go.dev/doc/"
+
+	if err := service.Create(alias, dest); err != nil {
+		t.Fatalf("Create(%q, %q) = %v, want nil", alias, dest, err)
+	}
+
+	if err := service.Delete(alias); err != nil {
+		t.Fatalf("Delete(%q) = %v, want nil", alias, err)
+	}
+
+	if _, err := service.Resolve(alias); !errors.Is(err, ErrLinkNotFound) {
+		t.Errorf("Delete(%q) error = %v, want nil", alias, err)
+	}
+}
