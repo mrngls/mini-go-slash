@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"log"
 	"net/http"
 
@@ -9,6 +10,8 @@ import (
 )
 
 func main() {
+	addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
+	flag.Parse()
 	store := links.NewMemoryStore()
 	service := links.NewService(store)
 
@@ -18,5 +21,5 @@ func main() {
 
 	h := handler.NewHandler(service)
 
-	log.Fatal(http.ListenAndServe("127.0.0.1:8080", h.Routes()))
+	log.Fatal(http.ListenAndServe(*addr, h.Routes()))
 }
