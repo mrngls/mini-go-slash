@@ -22,6 +22,8 @@ make test
 make test-race
 make cover
 make check
+make e2e-setup
+make e2e
 ```
 
 ## Roadmap
@@ -35,5 +37,9 @@ make check
 - [x] Makefile et commandes Go
 - [x] Formatage et lint avec golangci-lint
 - [x] Interface web intégrée au binaire Go
-- [ ] Tests E2E Playwright (en cours)
-- [ ] Favicons et intégration de l'inspection (reportés)
+- [x] Tests E2E Playwright
+- [ ] CRUD complet, du Store à l'UI (en cours)
+- [ ] Frontend TypeScript dédié
+- [ ] Inspection des liens et affichage des favicons
+- [ ] GitHub Actions et hooks de pre-commit
+- [ ] Docker, Caddy et DNS local

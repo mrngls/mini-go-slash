@@ -1338,7 +1338,7 @@ Ouvrir `http://127.0.0.1:8080/`, créer un alias avec le formulaire et cliquer s
 
 La prochaine étape automatise ce parcours avec Playwright en démarrant le binaire construit et en vérifiant la redirection dans Chromium.
 
-## 13. Tests end-to-end avec Playwright (en cours)
+## 13. Tests end-to-end avec Playwright
 
 Le test E2E démarre le véritable exécutable, ouvre la page d'accueil dans Chromium, crée un raccourci via le formulaire et vérifie que le navigateur atteint la destination. La destination de test est une page locale pour éviter de dépendre d'un site externe.
 
@@ -1494,7 +1494,126 @@ Compléter `.gitignore` :
 
 Playwright fournit aussi la fixture `request` pour effectuer des requêtes HTTP vers le vrai serveur sans lancer Chromium. Elle permet, par exemple, de vérifier le statut 302 avec `request.get("/" + alias, { maxRedirects: 0 })` et son en-tête `Location`.
 
+## 14. CRUD — Étendre le stockage (en cours)
+
+On poursuit le projet avec davantage d'exercices à réaliser à partir d'un contrat et de cas de test. Le CRUD sera construit couche par couche, en commençant par le stockage, puis le service, l'API et l'interface web.
+
+### Définir le contrat du CRUD
+
+Le raccourci possède un alias unique et une destination. Créer `internal/links/link.go` :
+
+```go
+package links
+
+type Link struct {
+    Alias       string
+    Destination string
+}
+```
+
+Le stockage conservera sa map interne. À terme, son interface exposera :
+
+```go
+type Store interface {
+    Insert(alias, destination string) error
+    Find(alias string) (string, error)
+    List() ([]Link, error)
+    Update(alias, destination string) error
+    Delete(alias string) error
+}
+```
+
+| Opération | Comportement attendu |
+| --- | --- |
+| Insert | Crée un alias unique. Doublon : ErrAliasAlreadyUsed |
+| Find | Récupère la destination. Alias absent : ErrLinkNotFound |
+| List | Retourne un instantané des liens, triés par alias |
+| Update | Modifie seulement un alias existant. Absent : ErrLinkNotFound |
+| Delete | Supprime un alias existant. Absent : ErrLinkNotFound |
+
+Une liste vide retourne une slice non nil de longueur zéro, ce qui permettra de sérialiser le résultat JSON en `[]` lors de l'étape API.
+
+### Red — Modifier un lien
+
+Commencer par la méthode `Update` de `MemoryStore` et son test, avant d'étendre l'interface `Store`. Cela limite les erreurs de compilation liées aux doubles de test pendant le cycle TDD.
+
+Dans `internal/links/memory_store_test.go` :
+
+```go
+func TestMemoryStoreUpdateExisting(t *testing.T) {
+    store := NewMemoryStore()
+    alias := "docs"
+
+    if err := store.Insert(alias, "https://go.dev/"); err != nil {
+        t.Fatalf("Insert(%q) = %v, want nil", alias, err)
+    }
+
+    want := "https://go.dev/doc/"
+    if err := store.Update(alias, want); err != nil {
+        t.Fatalf("Update(%q, %q) = %v, want nil", alias, want, err)
+    }
+
+    got, err := store.Find(alias)
+    if err != nil {
+        t.Fatalf("Find(%q) error = %v, want nil", alias, err)
+    }
+    if got != want {
+        t.Errorf("Find(%q) = %q, want %q", alias, got, want)
+    }
+}
+```
+
+Dans `memory_store.go`, créer une méthode vide avec la signature `Update(alias, destination string) error` qui retourne `nil`. Lancer le test et constater qu'il échoue.
+
+```sh
+go test ./internal/links -run '^TestMemoryStoreUpdateExisting$' -v
+```
+
+### Exercices TDD
+
+Écrire les tests suivants avant leur implémentation, un comportement à la fois.
+
+| Test | Résultat attendu |
+| --- | --- |
+| Update d'un alias existant | La destination est remplacée |
+| Update d'un alias absent | ErrLinkNotFound, aucun lien créé |
+| Delete d'un alias existant | Find renvoie ErrLinkNotFound par la suite |
+| Delete d'un alias absent | ErrLinkNotFound |
+| List sur un store vide | Slice non nil de longueur zéro |
+| List après plusieurs insertions | Tous les liens sont présents, triés par alias |
+| Modification de la slice retournée | Le stockage reste intact |
+
+Pour un exercice supplémentaire de concurrence, créer plusieurs goroutines travaillant sur leurs propres alias, avec insertion, mise à jour, lecture de la liste et suppression. Vérifier que le store est vide à la fin et que `go test -race` passe.
+
+### Green — Indices Go
+
+- `Update` et `Delete` doivent verrouiller ensemble la vérification d'existence et l'écriture avec `Lock` et `defer Unlock`.
+- La fonction intégrée `delete(map, key)` supprime une clé d'une map.
+- Pour `List`, protéger la lecture avec `RLock` et construire une nouvelle slice avec `make([]Link, 0, len(s.links))`.
+- Parcourir la map avec `for alias, destination := range s.links` et utiliser `append`.
+- Trier les liens avec `slices.SortFunc` et `strings.Compare`. L'ordre d'itération d'une map Go est indéterminé.
+- `slices.Equal(got, want)` compare deux slices de `Link`, car leurs éléments sont comparables.
+
+### Refactor — Étendre l'interface Store
+
+Quand les tests de `MemoryStore` passent, ajouter les trois méthodes à l'interface `Store`. Les doubles `failingStore` et `storeSpy` de `service_test.go` doivent également satisfaire ce nouveau contrat.
+
+Pour `failingStore`, chaque méthode retourne l'erreur configurée. Pour `storeSpy`, ajouter les méthodes nécessaires et définir leurs réponses de test.
+
+```sh
+make fmt
+make check
+make test-race
+```
+
+À la prochaine étape, le service exposera `List`, `Update` et `Delete`, avec les validations métier et la propagation d'erreurs.
+
 ## Étapes à venir
 
-- Récupérer les favicons et définir l'intégration de l'inspection dans l'application (reporté).
-- Reprendre `go-slash` et suivre une requête à travers son architecture.
+1. **CRUD service, API et UI.** Ajouter les opérations métier, les endpoints de lecture, modification et suppression, une liste éditable dans l'interface existante, puis étendre les tests unitaires, HTTP et Playwright.
+2. **Frontend TypeScript dédié.** Organiser le frontend dans son propre dossier, utiliser React et Vite comme dans `go-slash`, définir un client API typé, ajouter des composants et améliorer l'interface. Intégrer le build frontend au binaire Go.
+3. **Inspection et favicons.** Intégrer le service Inspector à l'API, récupérer les favicons et afficher les métadonnées dans le frontend. Tester les appels sortants et définir les règles d'accès réseau.
+4. **Qualité et automatisation.** Ajouter les contrôles de formatage, lint, tests, race detector, cohérence des modules, typecheck et builds backend/frontend dans GitHub Actions, puis les tests E2E. Configurer des hooks de pre-commit pour les tests, le lint, le formatage et la cohérence des modules (`go mod tidy -diff`), avec les vérifications frontend pertinentes.
+5. **Déploiement local.** Écrire un Dockerfile multi-stage et un Compose, configurer Caddy comme reverse proxy et un DNS local pour accéder aux raccourcis en conditions réelles.
+
+Le projet servira ensuite de référence pour reprendre `go-slash`.
