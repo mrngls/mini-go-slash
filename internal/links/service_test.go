@@ -59,7 +59,11 @@ func TestServiceDoesNotSaveDuplicates(t *testing.T) {
 	dest := "https://go.dev/doc/"
 	secondDest := "https://example.com/"
 
-	service.Create(alias, dest)
+	err := service.Create(alias, dest)
+
+	if err != nil {
+		t.Fatalf("Create(%q, %q) error: %v", alias, dest, err)
+	}
 
 	if err := service.Create(alias, secondDest); err != ErrAliasAlreadyUsed {
 		t.Error("Should return an error")
