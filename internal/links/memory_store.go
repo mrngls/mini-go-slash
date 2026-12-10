@@ -39,8 +39,8 @@ func (s *MemoryStore) Find(alias string) (string, error) {
 }
 
 func (s *MemoryStore) Update(alias, destination string) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, exists := s.links[alias]
 	if !exists {
 		return ErrLinkNotFound
@@ -50,8 +50,8 @@ func (s *MemoryStore) Update(alias, destination string) error {
 }
 
 func (s *MemoryStore) Delete(alias string) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, exists := s.links[alias]
 	if !exists {
 		return ErrLinkNotFound
@@ -61,8 +61,8 @@ func (s *MemoryStore) Delete(alias string) error {
 }
 
 func (s *MemoryStore) List() ([]Link, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
 	items := []Link{}
 	for alias, destination := range s.links {

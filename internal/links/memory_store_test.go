@@ -2,6 +2,7 @@ package links
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -47,6 +48,60 @@ func TestMemoryStoreConcurrentInsert(t *testing.T) {
 
 	if successes != 1 {
 		t.Errorf("Successful inserts = %d, want 1", successes)
+	}
+}
+
+func TestMemoryStoreConcurrentCRUD(t *testing.T) {
+	store := NewMemoryStore()
+	const workers = 8
+	const initial = "https://go.dev/"
+	const updated = "https://go.dev/doc/"
+
+	for i := 0; i < workers; i++ {
+		alias := fmt.Sprintf("link-%d", i)
+		if err := store.Insert(alias, initial); err != nil {
+			t.Fatalf("Insert(%q) = %v, want nil", alias, err)
+		}
+	}
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(workers)
+
+	for i := 0; i < workers; i++ {
+		go func(index int) {
+			defer wg.Done()
+			<-start
+
+			alias := fmt.Sprintf("link-%d", index)
+			if err := store.Update(alias, updated); err != nil {
+				t.Errorf("Update(%q) = %v, want nil", alias, err)
+				return
+			}
+
+			got, err := store.Find(alias)
+			if err != nil || got != updated {
+				t.Errorf("Find(%q) = (%q, %v), want (%q, nil)", alias, got, err, updated)
+			}
+
+			items, err := store.List()
+			want := Link{Alias: alias, Destination: updated}
+			if err != nil || !slices.Contains(items, want) {
+				t.Errorf("List() = (%v, %v), want slice containing %v and nil", items, err, want)
+			}
+
+			if err := store.Delete(alias); err != nil {
+				t.Errorf("Delete(%q) = %v, want nil", alias, err)
+			}
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+
+	got, err := store.List()
+	if err != nil || len(got) != 0 {
+		t.Errorf("List() = (%v, %v), want empty slice and nil", got, err)
 	}
 }
 
