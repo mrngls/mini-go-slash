@@ -1620,7 +1620,7 @@ make check
 make test-race
 ```
 
-## 15. CRUD — Service et API REST (en cours : DTO et test d'intégration)
+## 15. CRUD — Service et API REST (terminé)
 
 ### Étendre le service
 
@@ -1682,9 +1682,9 @@ r.Put("/api/links/{alias}", h.update)
 r.Delete("/api/links/{alias}", h.delete)
 ```
 
-### DTO et sérialisation JSON — exercice restant
+### DTO et sérialisation JSON
 
-Pour l'instant, les handlers GET encodent directement `links.Link` : les champs JSON portent donc les noms `Alias` et `Destination`. Les tests unitaires couvrent ce comportement temporaire. L'exercice consiste à introduire le DTO puis à adapter les tests au contrat public `alias` / `url`.
+Les handlers GET encodaient directement `links.Link`, avec les champs JSON `Alias` et `Destination`. L'introduction du DTO sépare désormais le contrat public `alias` / `url` du modèle métier.
 
 Dans `internal/handler`, représenter les liens de l'API avec un DTO :
 
@@ -1696,6 +1696,19 @@ type linkResponse struct {
 ```
 
 Le modèle métier `links.Link` contient `Alias` et `Destination`. Le DTO expose les champs `alias` et `url` attendus par le frontend. Pour une réponse contenant plusieurs liens, construire une slice de DTO non nil, même si elle est vide.
+
+`createLinkRequest` est déjà un DTO de requête. Les tags `json:"..."` définissent les noms des champs du contrat JSON. Regrouper dans `internal/handler/dto.go` les DTO et une fonction de mapping `toLinkResponse(link links.Link) linkResponse`. Le handler effectue cette conversion avant de sérialiser sa réponse ; le service et le store continuent de manipuler le modèle métier.
+
+Pour convertir la liste, réserver une capacité de `len(items)` avec une longueur initiale de zéro :
+
+```go
+linkResponseItems := make([]linkResponse, 0, len(items))
+for _, link := range items {
+    linkResponseItems = append(linkResponseItems, toLinkResponse(link))
+}
+```
+
+`append` renvoie la slice résultante. Il faut toujours récupérer ce résultat, car la longueur et éventuellement le tableau sous-jacent changent. Une slice vide initialisée avec `make` est encodée en `[]`, même si `items` est nil.
 
 Le helper `writeJSON` définit `Content-Type` avant d'encoder la réponse. La première écriture du corps envoie implicitement le statut 200, donc il ne faut pas appeler `WriteHeader` après `Encode`. Si l'encodage échoue pendant l'écriture, l'erreur est journalisée, car la réponse peut déjà être partiellement envoyée. PUT réutilise le DTO de requête de POST, avec la destination dans le champ `url`.
 
@@ -1735,7 +1748,7 @@ func TestListLinks(t *testing.T) {
 }
 ```
 
-Le test adapté échouera tant que `list` encode le modèle métier directement. Encoder ensuite les DTO dans la réponse JSON et rendre le test vert. Faire de même pour `TestGetLink`.
+Le test adapté échouera tant que `list` encode le modèle métier directement. Encoder ensuite les DTO dans la réponse JSON et rendre le test vert. Faire de même pour `TestGetLink`. Les tests finaux comparent les maps décodées aux champs attendus du contrat public avec `reflect.DeepEqual`, sans dépendre du mapper de production.
 
 ### Tests HTTP réalisés
 
@@ -1745,7 +1758,21 @@ Le test adapté échouera tant que `list` encode le modèle métier directement.
 - Tester DELETE avec un stub qui vérifie l'alias transmis, puis les cas 404 et 500.
 - Vérifier que les réponses GET sont JSON et que les réponses 204 ont un corps vide.
 
-Exercice d'intégration, créer un handler avec `links.NewService(links.NewMemoryStore())`. Enchaîner POST, GET, PUT, GET de redirection, DELETE et GET final dans le même test. Cette fois, vérifier la cohérence des données à travers toutes les couches sans remplacer le service par un double.
+### Test d'intégration — parcours CRUD
+
+Créer `internal/handler/handler_integration_test.go` et un `TestIntegrationCRUD`. Go reconnaît tous les fichiers `*_test.go` ; le suffixe `_integration_test.go` sert uniquement à les organiser. Utiliser `package handler_test` pour tester l'interface publique du package, sans accéder à ses fonctions privées.
+
+Créer un handler avec `handler.NewHandler(links.NewService(links.NewMemoryStore()))`. Enchaîner POST, GET, PUT, GET de redirection, DELETE et GET final avec le même routeur et les mêmes outils `httptest.NewRequest` / `httptest.NewRecorder`. Cette fois, vérifier la cohérence des données à travers toutes les couches sans remplacer le service par un double. Chaque test indépendant crée son propre store.
+
+`TestIntegrationCRUD` couvre 13 étapes séquentielles, dont la liste vide, la création, le doublon, la modification, le rejet d'une destination invalide, la redirection et la disparition du lien après suppression. Chaque étape est un sous-test `t.Run`. Si l'une échoue, on arrête le parcours car les suivantes dépendent de l'état précédent.
+
+Ces tests rapides tournent avec `go test ./...`. Pour cibler uniquement les tests nommés `TestIntegration...` :
+
+```sh
+go test -v -count=1 -run '^TestIntegration' ./...
+```
+
+Pour des intégrations coûteuses ou requérant une infrastructure externe, `testing.Short()`, les build tags (`//go:build integration`) ou une variable d'environnement avec `t.Skip` permettent de séparer les exécutions. Un dossier `integration/` dédié peut aussi convenir pour des scénarios transverses plus nombreux. Une telle séparation n'est pas nécessaire pour notre store en mémoire.
 
 ```sh
 make fmt
@@ -1758,7 +1785,7 @@ La prochaine étape ajoutera au formulaire HTML la liste des liens, leur modific
 ## Étapes à venir
 
 1. **CRUD UI.** Ajouter une liste éditable dans l'interface existante, puis étendre les tests Playwright.
-2. **Frontend TypeScript dédié.** Organiser le frontend dans son propre dossier, utiliser React et Vite comme dans `go-slash`, définir un client API typé, ajouter des composants et améliorer l'interface. Intégrer le build frontend au binaire Go.
+2. **Frontend TypeScript dédié.** Organiser le frontend dans son propre dossier, utiliser React et Vite, définir un client API typé, ajouter des composants et améliorer l'interface. Intégrer le build frontend au binaire Go.
 3. **Inspection et favicons.** Intégrer le service Inspector à l'API, récupérer les favicons et afficher les métadonnées dans le frontend. Tester les appels sortants et définir les règles d'accès réseau.
 4. **Qualité et automatisation.** Ajouter les contrôles de formatage, lint, tests, race detector, cohérence des modules, typecheck et builds backend/frontend dans GitHub Actions, puis les tests E2E. Configurer des hooks de pre-commit pour les tests, le lint, le formatage et la cohérence des modules (`go mod tidy -diff`), avec les vérifications frontend pertinentes.
 5. **Déploiement local.** Écrire un Dockerfile multi-stage et un Compose, configurer Caddy comme reverse proxy et un DNS local pour accéder aux raccourcis en conditions réelles.
