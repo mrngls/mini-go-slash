@@ -5,11 +5,16 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/mrngls/mini-go-slash/internal/links"
 )
 
 type linkServiceStub struct {
 	resolve func(alias string) (string, error)
 	create  func(alias string, destination string) error
+	update  func(alias, destination string) error
+	delete  func(alias string) error
+	list    func() ([]links.Link, error)
 }
 
 func (s linkServiceStub) Resolve(alias string) (string, error) {
@@ -18,6 +23,18 @@ func (s linkServiceStub) Resolve(alias string) (string, error) {
 
 func (s linkServiceStub) Create(alias string, destination string) error {
 	return s.create(alias, destination)
+}
+
+func (s linkServiceStub) Update(alias, destination string) error {
+	return s.update(alias, destination)
+}
+
+func (s linkServiceStub) Delete(alias string) error {
+	return s.delete(alias)
+}
+
+func (s linkServiceStub) List() ([]links.Link, error) {
+	return s.list()
 }
 
 func TestRedirect(t *testing.T) {

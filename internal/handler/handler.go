@@ -6,11 +6,15 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/mrngls/mini-go-slash/internal/links"
 )
 
 type LinkService interface {
 	Resolve(alias string) (string, error)
 	Create(alias, destination string) error
+	List() ([]links.Link, error)
+	Update(alias, destination string) error
+	Delete(alias string) error
 }
 
 type Handler struct {
@@ -26,6 +30,9 @@ func (h *Handler) Routes() http.Handler {
 
 	r.Get("/{alias}", h.redirect)
 	r.Post("/api/links/{alias}", h.create)
+	r.Get("/api/links", h.list)
+	r.Put("/api/links/{alias}", h.update)
+	r.Delete("/api/links/{alias}", h.delete)
 	r.Get("/", h.home)
 
 	return r
@@ -63,5 +70,44 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
+}
 
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
+	alias := r.PathValue("alias")
+
+	var input createLinkRequest
+
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeLinkError(w, ErrInvalidJSON)
+		return
+	}
+
+	if err := h.links.Update(alias, input.URL); err != nil {
+		writeLinkError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	alias := r.PathValue("alias")
+
+	if err := h.links.Delete(alias); err != nil {
+		writeLinkError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	slice, err := h.links.List()
+	if err != nil {
+		writeLinkError(w, err)
+	}
+	w.Header().Set("Content-Type", "application/json")
+
+	if err := json.NewEncoder(w).Encode(slice); err != nil {
+		writeLinkError(w, err)
+	}
+	w.WriteHeader(http.StatusOK)
 }
