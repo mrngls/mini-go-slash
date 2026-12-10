@@ -13,7 +13,7 @@ $(LINTER): Makefile
 	mkdir -p .local/bin
 	GOBIN="$(CURDIR)/.local/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINTER_VERSION)
 
-.PHONY: setup dev build test test-race cover fmt vet check tools lint
+.PHONY: setup dev build test test-race cover fmt vet check tools lint e2e-setup e2e
 
 setup: tools
 	go mod download
@@ -46,3 +46,10 @@ lint: tools
 
 check: lint test
 	go mod tidy -diff
+
+e2e-setup:
+	npm ci
+	npx playwright install chromium
+
+e2e:
+	npm run test:e2e
