@@ -26,6 +26,26 @@ make e2e-setup
 make e2e
 ```
 
+## Qualité et hooks Git
+
+```sh
+make fmt         # formater Go et frontend
+make fmt-check   # vérifier le format sans modifier les fichiers
+make lint        # lint Go
+make frontend-lint
+make check       # format, lint, tests, types et go mod tidy -diff
+```
+
+Après chaque nouveau clone, installer les dépendances puis activer le hook versionné :
+
+```sh
+make setup
+make hooks-install
+git config --local --get core.hooksPath  # doit afficher .githooks
+```
+
+Le hook pre-commit bloque le commit si `make check` échoue. Pour le lancer manuellement : `./.githooks/pre-commit`. GitHub Actions exécute aussi le race detector, le build complet et Playwright sur push vers `main` et pull request.
+
 ## Roadmap
 
 - [x] Modules, packages et règles métier en TDD
@@ -40,7 +60,7 @@ make e2e
 - [x] Tests E2E Playwright
 - [x] CRUD Store, Service et API REST (DTO et test d'intégration)
 - [x] CRUD dans l'UI et frontend React/TypeScript (Vite)
-- [ ] GitHub Actions et hooks de pre-commit (en cours)
+- [x] GitHub Actions et hooks de pre-commit (workflow à valider sur GitHub)
 - [ ] Persistance SQLite
 - [ ] Docker, Caddy et DNS local
 

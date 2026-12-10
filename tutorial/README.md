@@ -1861,7 +1861,7 @@ make e2e
 
 Le CRUD, la redirection et le frontend sont fonctionnels. Avant un déploiement durable, il reste à automatiser les contrôles, ajouter une persistance SQLite (le store mémoire perd ses données au redémarrage), puis configurer Docker, Caddy et le DNS local. Les métadonnées de liens et favicons sont des évolutions après MVP. L'application reste réservée à un usage local tant qu'elle n'intègre pas de contrôle d'accès.
 
-## 18. GitHub Actions et hooks Git (en cours)
+## 18. GitHub Actions et hooks Git (implémenté, CI à valider sur GitHub)
 
 Le Makefile reste la source de vérité : les mêmes commandes doivent fonctionner à la main, dans GitHub Actions et dans les hooks Git.
 
@@ -1893,7 +1893,7 @@ export default defineConfig([
 ]);
 ```
 
-Ajouter `.prettierrc.json` (`singleQuote: true`, `tabWidth: 4`, `printWidth: 100`, `trailingComma: "all"`) et les scripts npm `lint`, `format` et `format:check`. Le lint cible `frontend`, `e2e` et `playwright.config.ts`. Les deux scripts Prettier ciblent `"frontend/**/*.{ts,tsx,css,html,json}" "e2e/**/*.ts" playwright.config.ts eslint.config.mjs`, avec respectivement `--write` et `--check`.
+Ajouter `.prettierrc.json` (`singleQuote: true`, `tabWidth: 4`, `printWidth: 100`, `trailingComma: "all"`) et les scripts npm `lint`, `format` et `format:check`. Le lint cible `frontend`, `e2e` et `playwright.config.ts`. Les deux scripts Prettier ciblent `"frontend/**/*.{ts,tsx,css,html,json}" "e2e/**/*.ts" playwright.config.ts eslint.config.mjs .prettierrc.json ".github/workflows/*.yml"`, avec respectivement `--write` et `--check`. Les glob patterns sont entre guillemets pour laisser Prettier les développer et parcourir les sous-dossiers.
 
 Le contrôle de format échoue initialement : exécuter `npm run format` une fois, puis vérifier `npm run lint`, `npm run format:check`, `make frontend-typecheck`. Versionner `package.json` et `package-lock.json` ensemble.
 
@@ -1902,6 +1902,8 @@ Le contrôle de format échoue initialement : exécuter `npm run format` une foi
 Ajouter `fmt-check` (golangci-lint `fmt --diff` et `npm run format:check`), `frontend-lint` (`npm run lint`), compléter `fmt` (`npm run format`) et faire dépendre `check` des cibles `fmt-check`, `lint`, `frontend-lint`, `test`, `frontend-typecheck`. Conserver `go mod tidy -diff` dans la recette de `check`. Déclarer les nouvelles cibles dans `.PHONY`.
 
 `fmt` corrige les fichiers ; `fmt-check` les contrôle sans les modifier. `go mod tidy -diff` échoue si des changements de modules sont nécessaires, sans réécrire `go.mod` ou `go.sum`. Vérifier `make check`, puis mal formater temporairement un fichier et vérifier que le contrôle échoue. Corriger avec `make fmt`.
+
+Les commandes Go sont limitées à `GO_PACKAGES := ./cmd/... ./internal/...` : certaines dépendances npm contiennent des fichiers Go que `./...` parcourrait également. Ajouter les nouveaux packages applicatifs à cette variable si la structure évolue.
 
 ### Exercice 3 — écrire la CI
 
@@ -1933,7 +1935,7 @@ cd "$(git rev-parse --show-toplevel)"
 make check
 ```
 
-Rendre le fichier exécutable (`chmod +x .githooks/pre-commit`) et activer le dossier pour le dépôt local : `git config --local core.hooksPath .githooks`. Versionner le script, sans écrire dans `.git/hooks`. Chaque clone doit activer la configuration locale. On ajoutera éventuellement une cible `make hooks-install` pour simplifier cette étape.
+Rendre le fichier exécutable (`chmod +x .githooks/pre-commit`) et activer le dossier pour le dépôt local : `git config --local core.hooksPath .githooks`. Versionner le script, sans écrire dans `.git/hooks`. Chaque clone doit activer la configuration locale. La cible `make hooks-install` réalise ces deux commandes ; après `make setup`, l'exécuter puis vérifier avec `git config --local --get core.hooksPath`.
 
 Tester le hook avec `./.githooks/pre-commit`. Un code de sortie non nul bloque le commit. On ne lance pas de formatage automatique, de modification du lockfile ou de `git add` depuis un hook ; corriger explicitement le code, puis recommiter. Le hook vérifie le working tree et n'est pas une garantie en cas de staging partiel. La CI valide ce qui est réellement commité, et reste la protection de référence.
 
