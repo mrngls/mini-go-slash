@@ -13,7 +13,7 @@ make setup
 make dev
 ```
 
-Le serveur écoute sur `127.0.0.1:8080`. Le raccourci `/docs` redirige vers la documentation Go. L'API `POST /api/links/{alias}` permet de créer d'autres raccourcis.
+Le serveur écoute sur `127.0.0.1:8080`. La page d'accueil permet de créer des raccourcis. Le raccourci `/docs` redirige vers la documentation Go. Le binaire se construit avec `make build`.
 
 ## Tests
 
@@ -34,6 +34,6 @@ make check
 - [x] Inspection HTTP des URL et doubles de test réseau
 - [x] Makefile et commandes Go
 - [x] Formatage et lint avec golangci-lint
-- [ ] Interface web intégrée au binaire Go (en cours)
-- [ ] Tests E2E Playwright
+- [x] Interface web intégrée au binaire Go
+- [ ] Tests E2E Playwright (en cours)
 - [ ] Favicons et intégration de l'inspection (reportés)

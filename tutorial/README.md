@@ -1187,7 +1187,7 @@ Installer l'extension Go officielle et `gopls` via la commande **Go: Install/Upd
 
 Le formatage de l'éditeur passe par gopls et l'organisation des imports. Le lint utilise le même binaire local et la même configuration que Make.
 
-## 12. Interface web et build autonome (en cours)
+## 12. Interface web et build autonome
 
 On ajoute une page HTML minimale permettant de créer un raccourci via l'API existante et de suivre sa redirection. L'interface sera directement incluse dans le binaire Go avec `embed`, pour que l'exécutable soit utilisable depuis n'importe quel dossier.
 
@@ -1338,8 +1338,163 @@ Ouvrir `http://127.0.0.1:8080/`, créer un alias avec le formulaire et cliquer s
 
 La prochaine étape automatise ce parcours avec Playwright en démarrant le binaire construit et en vérifiant la redirection dans Chromium.
 
+## 13. Tests end-to-end avec Playwright (en cours)
+
+Le test E2E démarre le véritable exécutable, ouvre la page d'accueil dans Chromium, crée un raccourci via le formulaire et vérifie que le navigateur atteint la destination. La destination de test est une page locale pour éviter de dépendre d'un site externe.
+
+```mermaid
+sequenceDiagram
+    participant P as Playwright
+    participant A as Application Go
+    P->>A: Démarrer le binaire
+    P->>A: GET /
+    P->>A: POST /api/links/alias
+    A-->>P: HTTP 201
+    P->>A: GET /alias
+    A-->>P: HTTP 302
+    P->>A: GET /?e2e=destination
+    A-->>P: HTTP 200
+```
+
+### Rendre le port configurable
+
+Dans `cmd/mini-go-slash/main.go`, ajouter l'import `flag` et initialiser ces paramètres au début de `main` :
+
+```go
+addr := flag.String("addr", "127.0.0.1:8080", "HTTP listen address")
+flag.Parse()
+```
+
+Remplacer l'adresse codée en dur au démarrage :
+
+```go
+log.Fatal(http.ListenAndServe(*addr, h.Routes()))
+```
+
+`flag.String` retourne un pointeur vers la valeur du paramètre. Après `flag.Parse()`, `*addr` contient la valeur fournie en ligne de commande ou la valeur par défaut. L'application pourra ainsi utiliser le port 8080 en développement et le port 18080 pour les tests.
+
+### Installer Playwright
+
+À la racine du projet, créer un `package.json` minimal :
+
+```json
+{
+  "name": "mini-go-slash",
+  "private": true,
+  "scripts": {
+    "test:e2e": "playwright test"
+  }
+}
+```
+
+```sh
+npm install --save-dev --save-exact @playwright/test@1.61.1
+npx playwright install chromium
+```
+
+`package.json` déclare les dépendances et les scripts Node.js. `package-lock.json` fixe l'arbre des dépendances installé. Versionner ces deux fichiers, puis utiliser `npm ci` pour les installations reproductibles.
+
+### Configurer le serveur de test
+
+Créer `playwright.config.ts` à la racine :
+
+```ts
+import { defineConfig } from '@playwright/test';
+
+const addr = '127.0.0.1:18080';
+const baseURL = 'http://' + addr;
+
+export default defineConfig({
+    testDir: './e2e',
+    use: {
+        baseURL,
+        browserName: 'chromium',
+        trace: 'retain-on-failure',
+    },
+    reporter: [['list'], ['html', { open: 'never' }]],
+    webServer: {
+        command: 'make build && ./bin/mini-go-slash -addr ' + addr,
+        url: baseURL + '/',
+        reuseExistingServer: false,
+        timeout: 60_000,
+    },
+});
+```
+
+`webServer` construit et lance l'application avant la suite, attend que la page d'accueil réponde, puis arrête son processus à la fin des tests. `reuseExistingServer: false` garantit l'utilisation d'une nouvelle instance, avec un stockage en mémoire initialisé pour la suite. Le port 18080 doit être libre.
+
+### Écrire un test navigateur
+
+Créer `e2e/links.spec.ts` :
+
+```ts
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+
+test('crée et suit un raccourci', async ({ page, baseURL }) => {
+    const alias = 'e2e-' + randomUUID();
+    const destination = new URL('/?e2e=destination', baseURL).href;
+
+    await page.goto('/');
+    await page.getByLabel('Alias').fill(alias);
+    await page.getByLabel('Destination').fill(destination);
+    await page.getByRole('button', { name: 'Créer le raccourci' }).click();
+
+    await expect(page.getByRole('status')).toHaveText('Raccourci créé.');
+    const shortcut = page.getByRole('link', { name: '/' + alias });
+    await expect(shortcut).toBeVisible();
+    await expect(shortcut).toHaveAttribute('href', '/' + alias);
+
+    await shortcut.click();
+
+    await expect(page).toHaveURL(destination);
+    await expect(page.getByRole('heading', { name: 'Mini Go Slash' })).toBeVisible();
+});
+```
+
+`page` est une page Chromium contrôlée par Playwright. Les locators basés sur les labels et les rôles reproduisent une interaction utilisateur. Les assertions `expect` attendent automatiquement que le résultat attendu apparaisse. L'UUID rend le test indépendant des raccourcis créés par d'autres tests ou exécutions.
+
+### Exécuter les tests
+
+```sh
+npm run test:e2e
+npx playwright test --headed
+npx playwright test --ui
+npx playwright show-report
+```
+
+`--headed` affiche Chromium, `--ui` ouvre l'interface de test interactive et le rapport HTML détaille les résultats. Le serveur est démarré automatiquement par Playwright dans chaque mode d'exécution.
+
+### Intégrer Playwright au Makefile
+
+Ajouter `e2e-setup` et `e2e` à `.PHONY`, puis les cibles :
+
+```makefile
+e2e-setup:
+	npm ci
+	npx playwright install chromium
+
+e2e:
+	npm run test:e2e
+```
+
+Le build de l'application est géré par `webServer` pendant les tests. La cible `check` conserve le contrôle Go, et `make e2e` lance la suite navigateur.
+
+Compléter `.gitignore` :
+
+```gitignore
+/node_modules/
+/playwright-report/
+/test-results/
+```
+
+### Exercice complémentaire
+
+Écrire un test qui soumet deux fois le même alias, puis vérifie que le formulaire affiche l'erreur `alias already used`. La suite peut également tester un alias inexistant et une destination invalide.
+
+Playwright fournit aussi la fixture `request` pour effectuer des requêtes HTTP vers le vrai serveur sans lancer Chromium. Elle permet, par exemple, de vérifier le statut 302 avec `request.get("/" + alias, { maxRedirects: 0 })` et son en-tête `Location`.
+
 ## Étapes à venir
 
-- Tests end-to-end. Démarrer le vrai binaire dans une suite Playwright qui crée un raccourci et suit sa redirection.
 - Récupérer les favicons et définir l'intégration de l'inspection dans l'application (reporté).
 - Reprendre `go-slash` et suivre une requête à travers son architecture.
