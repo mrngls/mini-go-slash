@@ -38,7 +38,7 @@ make e2e
 - [x] Formatage et lint avec golangci-lint
 - [x] Interface web intégrée au binaire Go
 - [x] Tests E2E Playwright
-- [ ] CRUD complet, du Store à l'UI (en cours)
+- [ ] CRUD complet, du Store à l'UI (service et API en cours)
 - [ ] Frontend TypeScript dédié
 - [ ] Inspection des liens et affichage des favicons
 - [ ] GitHub Actions et hooks de pre-commit

@@ -1494,7 +1494,7 @@ Compléter `.gitignore` :
 
 Playwright fournit aussi la fixture `request` pour effectuer des requêtes HTTP vers le vrai serveur sans lancer Chromium. Elle permet, par exemple, de vérifier le statut 302 avec `request.get("/" + alias, { maxRedirects: 0 })` et son en-tête `Location`.
 
-## 14. CRUD — Étendre le stockage (en cours)
+## 14. CRUD — Étendre le stockage
 
 On poursuit le projet avec davantage d'exercices à réaliser à partir d'un contrat et de cas de test. Le CRUD sera construit couche par couche, en commençant par le stockage, puis le service, l'API et l'interface web.
 
@@ -1585,6 +1585,20 @@ go test ./internal/links -run '^TestMemoryStoreUpdateExisting$' -v
 
 Pour un exercice supplémentaire de concurrence, créer plusieurs goroutines travaillant sur leurs propres alias, avec insertion, mise à jour, lecture de la liste et suppression. Vérifier que le store est vide à la fin et que `go test -race` passe.
 
+### Vérifier la concurrence des opérations CRUD
+
+Il faut utiliser `Lock/Unlock` dans `Update` et `Delete`, car ces deux méthodes modifient la map. `Find` et `List` peuvent utiliser `RLock/RUnlock`. Une série de tests séquentiels peut réussir malgré l'utilisation d'un verrou de lecture pendant une écriture.
+
+Pour reproduire le problème, préremplir le store avec plusieurs alias distincts, puis lancer plusieurs goroutines qui modifient, listent et suppriment leurs alias. Utiliser un canal `start := make(chan struct{})` comme barrière. Chaque goroutine attend `<-start`, puis `close(start)` les libère toutes. Exécuter ce nouveau test avec `-race`.
+
+Le race detector a signalé des accès concurrents lors des écritures protégées par `RLock`. Les mêmes tests passent après la correction des verrous.
+
+Le test `TestMemoryStoreConcurrentCRUD` dans `internal/links/memory_store_test.go` vérifie ce scénario sur huit alias, avec `Find` et `List` entre la mise à jour et la suppression. Pour répéter le test sous le race detector :
+
+```bash
+go test -race -count=20 -run '^TestMemoryStoreConcurrentCRUD$' ./internal/links
+```
+
 ### Green — Indices Go
 
 - `Update` et `Delete` doivent verrouiller ensemble la vérification d'existence et l'écriture avec `Lock` et `defer Unlock`.
@@ -1606,11 +1620,135 @@ make check
 make test-race
 ```
 
-À la prochaine étape, le service exposera `List`, `Update` et `Delete`, avec les validations métier et la propagation d'erreurs.
+## 15. CRUD — Service et API REST (en cours)
+
+### Étendre le service
+
+Après le stockage, ajouter les signatures suivantes à `Service` dans `internal/links/service.go` :
+
+```go
+func (s *Service) List() ([]Link, error)
+func (s *Service) Update(alias, destination string) error
+func (s *Service) Delete(alias string) error
+```
+
+Le service applique les règles métier. `Update` valide l'alias et la destination avant d'appeler le stockage. `Delete` valide l'alias avant de le supprimer. `List` transmet le résultat du stockage. Les erreurs du stockage sont propagées.
+
+### Exercices de service
+
+Écrire les tests suivants avant d'implémenter chaque méthode :
+
+| Test | Résultat attendu |
+| --- | --- |
+| Update avec une destination valide | Resolve renvoie la nouvelle destination |
+| Update avec une destination invalide | ErrInvalidDestination et destination initiale conservée |
+| Update avec un alias invalide | ErrInvalidAlias |
+| Update d'un alias absent | ErrLinkNotFound |
+| Delete d'un lien | Resolve renvoie ErrLinkNotFound |
+| Delete avec un alias invalide | ErrInvalidAlias |
+| List | Tous les liens du stockage, dans leur ordre |
+| List, Update et Delete sur un failingStore | Propagation de l'erreur de stockage |
+
+Exercice complémentaire, étendre `storeSpy` avec un compteur d'appels à Update et vérifier qu'une entrée invalide ne déclenche aucune écriture.
+
+### Définir le contrat REST
+
+Compléter `LinkService` dans le package handler et adapter le stub HTTP avec les nouveaux champs fonctions et méthodes. Les types de données provenant du package links sont importés dans le handler.
+
+| Méthode | Route | Réponse en cas de succès |
+| --- | --- | --- |
+| POST | `/api/links/{alias}` | 201 Created |
+| GET | `/api/links` | 200 et liste JSON |
+| GET | `/api/links/{alias}` | 200 et objet JSON |
+| PUT | `/api/links/{alias}` | 204 No Content |
+| DELETE | `/api/links/{alias}` | 204 No Content |
+| GET | `/{alias}` | 302 et en-tête Location |
+
+PUT modifie une destination existante, et un alias inconnu renvoie 404. DELETE renvoie également 404 pour un alias absent. Les erreurs métier continuent de passer par `writeLinkError`.
+
+Enregistrer les quatre nouvelles routes dans `Routes()` :
+
+```go
+r.Get("/api/links", h.list)
+r.Get("/api/links/{alias}", h.get)
+r.Put("/api/links/{alias}", h.update)
+r.Delete("/api/links/{alias}", h.delete)
+```
+
+### DTO et sérialisation JSON
+
+Dans `internal/handler`, représenter les liens de l'API avec un DTO :
+
+```go
+type linkResponse struct {
+    Alias string `json:"alias"`
+    URL   string `json:"url"`
+}
+```
+
+Le modèle métier `links.Link` contient `Alias` et `Destination`. Le DTO expose les champs `alias` et `url` attendus par le frontend. Pour une réponse contenant plusieurs liens, construire une slice de DTO non nil, même si elle est vide.
+
+Avant d'encoder une réponse, définir `Content-Type` à `application/json`, puis appeler `json.NewEncoder(w).Encode(value)`. Traiter l'éventuelle erreur d'écriture. PUT peut réutiliser le DTO de requête de POST, avec la destination dans le champ `url`.
+
+### Red — Tester la liste
+
+Dans le stub du handler, ajouter `list func() ([]links.Link, error)` et la méthode `List` correspondante, ainsi que les autres méthodes nécessaires pour satisfaire l'interface. Ajouter ce test dans `handler_test.go` :
+
+```go
+func TestListLinks(t *testing.T) {
+    service := linkServiceStub{
+        list: func() ([]links.Link, error) {
+            return []links.Link{
+                {Alias: "docs", Destination: "https://go.dev/"},
+            }, nil
+        },
+    }
+    req := httptest.NewRequest(http.MethodGet, "/api/links", nil)
+    rec := httptest.NewRecorder()
+
+    NewHandler(service).Routes().ServeHTTP(rec, req)
+
+    if rec.Code != http.StatusOK {
+        t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+    }
+
+    var got []map[string]string
+    if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+        t.Fatalf("decode response: %v", err)
+    }
+
+    if len(got) != 1 {
+        t.Fatalf("list length = %d, want 1", len(got))
+    }
+    if got[0]["alias"] != "docs" || got[0]["url"] != "https://go.dev/" {
+        t.Errorf("link = %v, want docs and https://go.dev/", got[0])
+    }
+}
+```
+
+L'implémentation vide de `list` fait échouer le test. Encoder ensuite les DTO dans la réponse JSON et rendre le test vert.
+
+### Exercices HTTP
+
+- Tester une liste vide, dont le corps JSON doit représenter `[]`, et une panne de stockage (500).
+- Tester GET d'un lien, ainsi que le 404 quand il est absent.
+- Tester PUT avec un spy ou un stub qui vérifie l'alias et la destination reçus, puis les cas 400, 404 et 500.
+- Tester DELETE avec un stub qui vérifie l'alias transmis, puis les cas 404 et 500.
+- Vérifier que les réponses GET sont JSON et que les réponses 204 ont un corps vide.
+
+Exercice d'intégration, créer un handler avec `links.NewService(links.NewMemoryStore())`. Enchaîner POST, GET, PUT, GET de redirection, DELETE et GET final dans le même test. Cette fois, vérifier la cohérence des données à travers toutes les couches sans remplacer le service par un double.
+
+```sh
+make fmt
+make check
+make test-race
+```
+
+La prochaine étape ajoutera au formulaire HTML la liste des liens, leur modification et leur suppression, puis couvrira le parcours CRUD avec Playwright.
 
 ## Étapes à venir
 
-1. **CRUD service, API et UI.** Ajouter les opérations métier, les endpoints de lecture, modification et suppression, une liste éditable dans l'interface existante, puis étendre les tests unitaires, HTTP et Playwright.
+1. **CRUD UI.** Ajouter une liste éditable dans l'interface existante, puis étendre les tests Playwright.
 2. **Frontend TypeScript dédié.** Organiser le frontend dans son propre dossier, utiliser React et Vite comme dans `go-slash`, définir un client API typé, ajouter des composants et améliorer l'interface. Intégrer le build frontend au binaire Go.
 3. **Inspection et favicons.** Intégrer le service Inspector à l'API, récupérer les favicons et afficher les métadonnées dans le frontend. Tester les appels sortants et définir les règles d'accès réseau.
 4. **Qualité et automatisation.** Ajouter les contrôles de formatage, lint, tests, race detector, cohérence des modules, typecheck et builds backend/frontend dans GitHub Actions, puis les tests E2E. Configurer des hooks de pre-commit pour les tests, le lint, le formatage et la cohérence des modules (`go mod tidy -diff`), avec les vérifications frontend pertinentes.
