@@ -5,3 +5,8 @@
 /playwright-report/
 /test-results/
 /internal/handler/web/dist/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
