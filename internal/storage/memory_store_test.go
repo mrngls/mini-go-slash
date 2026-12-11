@@ -1,4 +1,4 @@
-package links
+package storage
 
 import (
 	"errors"
@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/mrngls/mini-go-slash/internal/links"
 )
 
 func TestMemoryStoreConcurrentInsert(t *testing.T) {
@@ -40,7 +42,7 @@ func TestMemoryStoreConcurrentInsert(t *testing.T) {
 		switch {
 		case err == nil:
 			successes++
-		case errors.Is(err, ErrAliasAlreadyUsed):
+		case errors.Is(err, links.ErrAliasAlreadyUsed):
 		default:
 			t.Errorf("Unexpected error: %v", err)
 		}
@@ -85,7 +87,7 @@ func TestMemoryStoreConcurrentCRUD(t *testing.T) {
 			}
 
 			items, err := store.List()
-			want := Link{Alias: alias, Destination: updated}
+			want := links.Link{Alias: alias, Destination: updated}
 			if err != nil || !slices.Contains(items, want) {
 				t.Errorf("List() = (%v, %v), want slice containing %v and nil", items, err, want)
 			}
@@ -134,7 +136,7 @@ func TestMemoryStoreUpdateMissingAlias(t *testing.T) {
 	alias := "docs"
 	dest := "https://go.dev/doc/"
 
-	if err := store.Update(alias, dest); !errors.Is(err, ErrLinkNotFound) {
+	if err := store.Update(alias, dest); !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Update(%q, %q) = %v, want ErrLinkNotFound", alias, dest, err)
 	}
 }
@@ -154,7 +156,7 @@ func TestMemoryStoreDeleteExisting(t *testing.T) {
 	}
 
 	_, err := store.Find(alias)
-	if !errors.Is(err, ErrLinkNotFound) {
+	if !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Find(%q) error = %v, want ErrLinkNotFound", alias, err)
 	}
 }
@@ -163,7 +165,7 @@ func TestMemoryStoreDeleteMissing(t *testing.T) {
 	store := NewMemoryStore()
 	alias := "docs"
 
-	if err := store.Delete(alias); !errors.Is(err, ErrLinkNotFound) {
+	if err := store.Delete(alias); !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Delete(%q) = %v, want ErrLinkNotFound", alias, err)
 	}
 }
@@ -175,7 +177,7 @@ func TestMemoryStoreListEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List()= %v, want nil", err)
 	}
-	var emptySlice []Link
+	var emptySlice []links.Link
 	if !slices.Equal(slice, emptySlice) {
 		t.Errorf("List() on empty should give empty slice, got %q", slice)
 	}
@@ -205,7 +207,7 @@ func TestMemoryStoreListExisting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List()= %v, want nil", err)
 	}
-	want := []Link{{aliasFirstAlpha, dest1}, {aliasSecondAlpha, dest2}, {aliasThirdAlpha, dest3}}
+	want := []links.Link{{Alias: aliasFirstAlpha, Destination: dest1}, {Alias: aliasSecondAlpha, Destination: dest2}, {Alias: aliasThirdAlpha, Destination: dest3}}
 	if !slices.Equal(slice, want) {
 		t.Errorf("List() on empty should give empty slice, got %q", slice)
 	}
@@ -224,9 +226,9 @@ func TestMemoryStoreChangingSlice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List()= %v, want nil", err)
 	}
-	slice[0] = Link{"wrongAlias", dest}
+	slice[0] = links.Link{Alias: "wrongAlias", Destination: dest}
 	newSlice, _ := store.List()
-	want := []Link{{alias, dest}}
+	want := []links.Link{{Alias: alias, Destination: dest}}
 	if !slices.Equal(newSlice, want) {
 		t.Errorf("Changing Slice should not change value in storage: %q", newSlice)
 	}

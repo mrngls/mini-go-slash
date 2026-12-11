@@ -1,13 +1,16 @@
-package links
+package links_test
 
 import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/mrngls/mini-go-slash/internal/links"
+	"github.com/mrngls/mini-go-slash/internal/storage"
 )
 
 func TestServiceCreateAndResolve(t *testing.T) {
-	service := NewService(NewMemoryStore())
+	service := links.NewService(storage.NewMemoryStore())
 
 	alias := "docs"
 	want := "https://go.dev/doc/"
@@ -34,14 +37,14 @@ func TestServiceCreateInvalidInput(t *testing.T) {
 		destination string
 		wantErr     error
 	}{
-		{"invalid_destination", "docs", "/docs", ErrInvalidDestination},
-		{"empty_alias", "", "https://go.dev", ErrInvalidAlias},
-		{"alias_with_slash", "go/docs", "https://go.dev", ErrInvalidAlias},
+		{"invalid_destination", "docs", "/docs", links.ErrInvalidDestination},
+		{"empty_alias", "", "https://go.dev", links.ErrInvalidAlias},
+		{"alias_with_slash", "go/docs", "https://go.dev", links.ErrInvalidAlias},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			service := NewService(NewMemoryStore())
+			service := links.NewService(storage.NewMemoryStore())
 
 			got := service.Create(tc.alias, tc.destination)
 
@@ -54,7 +57,7 @@ func TestServiceCreateInvalidInput(t *testing.T) {
 }
 
 func TestServiceDoesNotSaveDuplicates(t *testing.T) {
-	service := NewService(NewMemoryStore())
+	service := links.NewService(storage.NewMemoryStore())
 
 	alias := "docs"
 	dest := "https://go.dev/doc/"
@@ -66,7 +69,7 @@ func TestServiceDoesNotSaveDuplicates(t *testing.T) {
 		t.Fatalf("Create(%q, %q) error: %v", alias, dest, err)
 	}
 
-	if err := service.Create(alias, secondDest); err != ErrAliasAlreadyUsed {
+	if err := service.Create(alias, secondDest); err != links.ErrAliasAlreadyUsed {
 		t.Error("Should return an error")
 	}
 	got, _ := service.Resolve(alias)
@@ -76,10 +79,10 @@ func TestServiceDoesNotSaveDuplicates(t *testing.T) {
 }
 
 func TestServiceErrorsOnMisingAlias(t *testing.T) {
-	service := NewService(NewMemoryStore())
+	service := links.NewService(storage.NewMemoryStore())
 	fakeAlias := "docs"
 
-	if _, err := service.Resolve(fakeAlias); err != ErrLinkNotFound {
+	if _, err := service.Resolve(fakeAlias); err != links.ErrLinkNotFound {
 		t.Error("Should return a link not found error")
 	}
 
@@ -105,14 +108,14 @@ func (s failingStore) Delete(alias string) error {
 	return s.err
 }
 
-func (s failingStore) List() ([]Link, error) {
+func (s failingStore) List() ([]links.Link, error) {
 	return nil, s.err
 }
 
 func TestServicePropagatesStoreErrorOnCreate(t *testing.T) {
 	want := errors.New("storage unavailable")
 
-	service := NewService(failingStore{err: want})
+	service := links.NewService(failingStore{err: want})
 
 	got := service.Create("docs", "https://go.dev/doc/")
 
@@ -124,7 +127,7 @@ func TestServicePropagatesStoreErrorOnCreate(t *testing.T) {
 func TestServicePropagatesStoreErrorOnResolve(t *testing.T) {
 	want := errors.New("storage unavailable")
 
-	service := NewService(failingStore{err: want})
+	service := links.NewService(failingStore{err: want})
 
 	_, got := service.Resolve("docs")
 
@@ -148,7 +151,7 @@ func (s *storeSpy) Insert(alias, destination string) error {
 }
 
 func (s *storeSpy) Find(alias string) (string, error) {
-	return "", ErrLinkNotFound
+	return "", links.ErrLinkNotFound
 }
 
 func (s *storeSpy) Update(alias, destination string) error {
@@ -159,22 +162,22 @@ func (s *storeSpy) Update(alias, destination string) error {
 }
 
 func (s *storeSpy) Delete(alias string) error {
-	return ErrLinkNotFound
+	return links.ErrLinkNotFound
 }
 
-func (s *storeSpy) List() ([]Link, error) {
+func (s *storeSpy) List() ([]links.Link, error) {
 	return nil, nil
 }
 
 func TestServiceCreateDoesNotWriteInvalidDestination(t *testing.T) {
 	store := &storeSpy{}
-	service := NewService(store)
+	service := links.NewService(store)
 
 	got := service.Create("docs", "/docs")
 
-	if !errors.Is(got, ErrInvalidDestination) {
+	if !errors.Is(got, links.ErrInvalidDestination) {
 		t.Fatalf("Create() = %v, want %v",
-			got, ErrInvalidDestination)
+			got, links.ErrInvalidDestination)
 	}
 
 	if store.insertCalls != 0 {
@@ -185,7 +188,7 @@ func TestServiceCreateDoesNotWriteInvalidDestination(t *testing.T) {
 
 func TestServiceCreateCallsStore(t *testing.T) {
 	store := &storeSpy{}
-	service := NewService(store)
+	service := links.NewService(store)
 	wantAlias := "docs"
 	wantDest := "https://go.dev/doc/"
 
@@ -206,7 +209,7 @@ func TestServiceCreateCallsStore(t *testing.T) {
 }
 
 func TestServiceUpdate(t *testing.T) {
-	service := NewService(NewMemoryStore())
+	service := links.NewService(storage.NewMemoryStore())
 
 	alias := "docs"
 	want := "https://go.dev/doc/"
@@ -231,7 +234,7 @@ func TestServiceUpdate(t *testing.T) {
 }
 
 func TestServiceNotUpdateInvalidArgs(t *testing.T) {
-	service := NewService(NewMemoryStore())
+	service := links.NewService(storage.NewMemoryStore())
 
 	alias := "docs"
 	dest := "https://go.dev/doc/"
@@ -242,11 +245,11 @@ func TestServiceNotUpdateInvalidArgs(t *testing.T) {
 		t.Fatalf("Create(%q, %q) = %v, want nil", alias, dest, err)
 	}
 
-	if err := service.Update(badAlias, dest); !errors.Is(err, ErrInvalidAlias) {
+	if err := service.Update(badAlias, dest); !errors.Is(err, links.ErrInvalidAlias) {
 		t.Fatalf("Update(%q, %q) = %v, want ErrInvalidAlias", badAlias, dest, err)
 	}
 
-	if err := service.Update(alias, badDest); !errors.Is(err, ErrInvalidDestination) {
+	if err := service.Update(alias, badDest); !errors.Is(err, links.ErrInvalidDestination) {
 		t.Fatalf("Update(%q, %q) = %v, want ErrInvalidDestination", alias, badDest, err)
 	}
 	got, err := service.Resolve(alias)
@@ -256,7 +259,7 @@ func TestServiceNotUpdateInvalidArgs(t *testing.T) {
 }
 
 func TestServiceDelete(t *testing.T) {
-	service := NewService(NewMemoryStore())
+	service := links.NewService(storage.NewMemoryStore())
 
 	alias := "docs"
 	dest := "https://go.dev/doc/"
@@ -269,14 +272,14 @@ func TestServiceDelete(t *testing.T) {
 		t.Fatalf("Delete(%q) = %v, want nil", alias, err)
 	}
 
-	if _, err := service.Resolve(alias); !errors.Is(err, ErrLinkNotFound) {
+	if _, err := service.Resolve(alias); !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Resolve(%q) error = %v, want ErrLinkNotFound", alias, err)
 	}
 }
 
 func TestServiceUpdateMissingAlias(t *testing.T) {
-	service := NewService(NewMemoryStore())
-	if got := service.Update("docs", "https://go.dev/"); !errors.Is(got, ErrLinkNotFound) {
+	service := links.NewService(storage.NewMemoryStore())
+	if got := service.Update("docs", "https://go.dev/"); !errors.Is(got, links.ErrLinkNotFound) {
 		t.Errorf("Update() error = %v, want ErrLinkNotFound", got)
 	}
 }
@@ -288,13 +291,13 @@ func TestServiceUpdateDoesNotWriteInvalidInput(t *testing.T) {
 		destination string
 		wantErr     error
 	}{
-		{"invalid_alias", "?", "https://go.dev/", ErrInvalidAlias},
-		{"invalid_destination", "docs", "/docs", ErrInvalidDestination},
+		{"invalid_alias", "?", "https://go.dev/", links.ErrInvalidAlias},
+		{"invalid_destination", "docs", "/docs", links.ErrInvalidDestination},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &storeSpy{}
-			service := NewService(store)
+			service := links.NewService(store)
 			if got := service.Update(tc.alias, tc.destination); !errors.Is(got, tc.wantErr) {
 				t.Errorf("Update() error = %v, want %v", got, tc.wantErr)
 			}
@@ -311,11 +314,11 @@ func TestServiceDeleteErrors(t *testing.T) {
 		alias   string
 		wantErr error
 	}{
-		{"invalid_alias", "?", ErrInvalidAlias},
-		{"missing_alias", "docs", ErrLinkNotFound},
+		{"invalid_alias", "?", links.ErrInvalidAlias},
+		{"missing_alias", "docs", links.ErrLinkNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := NewService(NewMemoryStore())
+			service := links.NewService(storage.NewMemoryStore())
 			if got := service.Delete(tc.alias); !errors.Is(got, tc.wantErr) {
 				t.Errorf("Delete(%q) error = %v, want %v", tc.alias, got, tc.wantErr)
 			}
@@ -324,8 +327,8 @@ func TestServiceDeleteErrors(t *testing.T) {
 }
 
 func TestServiceList(t *testing.T) {
-	service := NewService(NewMemoryStore())
-	want := []Link{
+	service := links.NewService(storage.NewMemoryStore())
+	want := []links.Link{
 		{Alias: "docs", Destination: "https://go.dev/"},
 		{Alias: "example", Destination: "https://example.com/"},
 	}
@@ -342,8 +345,8 @@ func TestServiceList(t *testing.T) {
 }
 
 func TestServiceGet(t *testing.T) {
-	service := NewService(NewMemoryStore())
-	want := Link{Alias: "docs", Destination: "https://go.dev/"}
+	service := links.NewService(storage.NewMemoryStore())
+	want := links.Link{Alias: "docs", Destination: "https://go.dev/"}
 	if err := service.Create(want.Alias, want.Destination); err != nil {
 		t.Fatalf("Create(%q) error = %v, want nil", want.Alias, err)
 	}
@@ -354,15 +357,15 @@ func TestServiceGet(t *testing.T) {
 }
 
 func TestServiceGetMissingAlias(t *testing.T) {
-	service := NewService(NewMemoryStore())
-	if _, got := service.Get("docs"); !errors.Is(got, ErrLinkNotFound) {
+	service := links.NewService(storage.NewMemoryStore())
+	if _, got := service.Get("docs"); !errors.Is(got, links.ErrLinkNotFound) {
 		t.Errorf("Get(%q) error = %v, want ErrLinkNotFound", "docs", got)
 	}
 }
 
 func TestServicePropagatesCRUDErrors(t *testing.T) {
 	want := errors.New("storage unavailable")
-	service := NewService(failingStore{err: want})
+	service := links.NewService(failingStore{err: want})
 	tests := []struct {
 		name string
 		call func() error

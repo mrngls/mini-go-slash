@@ -10,10 +10,11 @@ import (
 
 	"github.com/mrngls/mini-go-slash/internal/handler"
 	"github.com/mrngls/mini-go-slash/internal/links"
+	"github.com/mrngls/mini-go-slash/internal/storage"
 )
 
 func TestIntegrationCRUD(t *testing.T) {
-	store := links.NewMemoryStore()
+	store := storage.NewMemoryStore()
 	service := links.NewService(store)
 	router := handler.NewHandler(service).Routes()
 

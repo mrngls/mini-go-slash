@@ -1,10 +1,14 @@
-package links
+package storage
 
 import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/mrngls/mini-go-slash/internal/links"
 )
+
+var _ links.Store = (*MemoryStore)(nil)
 
 type MemoryStore struct {
 	mu    sync.RWMutex
@@ -22,7 +26,7 @@ func (s *MemoryStore) Insert(alias, destination string) error {
 	defer s.mu.Unlock()
 	_, exists := s.links[alias]
 	if exists {
-		return ErrAliasAlreadyUsed
+		return links.ErrAliasAlreadyUsed
 	}
 	s.links[alias] = destination
 	return nil
@@ -33,7 +37,7 @@ func (s *MemoryStore) Find(alias string) (string, error) {
 	defer s.mu.RUnlock()
 	destination, exists := s.links[alias]
 	if !exists {
-		return "", ErrLinkNotFound
+		return "", links.ErrLinkNotFound
 	}
 	return destination, nil
 }
@@ -43,7 +47,7 @@ func (s *MemoryStore) Update(alias, destination string) error {
 	defer s.mu.Unlock()
 	_, exists := s.links[alias]
 	if !exists {
-		return ErrLinkNotFound
+		return links.ErrLinkNotFound
 	}
 	s.links[alias] = destination
 	return nil
@@ -54,21 +58,21 @@ func (s *MemoryStore) Delete(alias string) error {
 	defer s.mu.Unlock()
 	_, exists := s.links[alias]
 	if !exists {
-		return ErrLinkNotFound
+		return links.ErrLinkNotFound
 	}
 	delete(s.links, alias)
 	return nil
 }
 
-func (s *MemoryStore) List() ([]Link, error) {
+func (s *MemoryStore) List() ([]links.Link, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	items := []Link{}
+	items := []links.Link{}
 	for alias, destination := range s.links {
-		items = append(items, Link{alias, destination})
+		items = append(items, links.Link{Alias: alias, Destination: destination})
 	}
-	slices.SortFunc(items, func(a, b Link) int {
+	slices.SortFunc(items, func(a, b links.Link) int {
 		return strings.Compare(a.Alias, b.Alias)
 	})
 	return items, nil
