@@ -60,8 +60,11 @@ Le hook pre-commit bloque le commit si `make check` échoue. Pour le lancer manu
 - [x] Tests E2E Playwright
 - [x] CRUD Store, Service et API REST (DTO et test d'intégration)
 - [x] CRUD dans l'UI et frontend React/TypeScript (Vite)
-- [x] GitHub Actions et hooks de pre-commit (workflow à valider sur GitHub)
-- [ ] Persistance SQLite
+- [x] GitHub Actions et hooks de pre-commit
+- [ ] Persistance PostgreSQL (étape 19 du tutoriel)
+  - [ ] Packages de stockage, configuration et connexion
+  - [ ] Migrations SQL et CRUD PostgreSQL
+  - [ ] Tests d'intégration PostgreSQL, E2E de persistance et CI
 - [ ] Docker, Caddy et DNS local
 
 ### Évolutions après MVP

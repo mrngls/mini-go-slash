@@ -1859,9 +1859,9 @@ make e2e
 
 ### Périmètre du MVP
 
-Le CRUD, la redirection et le frontend sont fonctionnels. Avant un déploiement durable, il reste à automatiser les contrôles, ajouter une persistance SQLite (le store mémoire perd ses données au redémarrage), puis configurer Docker, Caddy et le DNS local. Les métadonnées de liens et favicons sont des évolutions après MVP. L'application reste réservée à un usage local tant qu'elle n'intègre pas de contrôle d'accès.
+Le CRUD, la redirection et le frontend sont fonctionnels. Avant un déploiement durable, on automatise les contrôles (étape 18), puis on ajoute une persistance PostgreSQL (le store mémoire perd ses données au redémarrage), Docker, Caddy et le DNS local. Les métadonnées de liens et favicons sont des évolutions après MVP. L'application reste réservée à un usage local tant qu'elle n'intègre pas de contrôle d'accès.
 
-## 18. GitHub Actions et hooks Git (implémenté, CI à valider sur GitHub)
+## 18. GitHub Actions et hooks Git (terminé)
 
 Le Makefile reste la source de vérité : les mêmes commandes doivent fonctionner à la main, dans GitHub Actions et dans les hooks Git.
 
@@ -1941,10 +1941,131 @@ Tester le hook avec `./.githooks/pre-commit`. Un code de sortie non nul bloque l
 
 Les tests E2E et le race detector restent dans la CI pour préserver des commits rapides. Un hook local est contournable (`git commit --no-verify`) : ce n'est pas un substitut à la CI.
 
+## 19. Persistance PostgreSQL (en cours)
+
+Objectif : remplacer le stockage en mémoire en fonctionnement normal par PostgreSQL, sans coupler le métier à la base. On conserve le store mémoire pour les tests rapides et éventuellement le développement sans base. PostgreSQL, plutôt que SQLite, permet de découvrir une base client-serveur, les connexions réseau, les migrations et les environnements de test dès le MVP.
+
+### Architecture cible
+
+```text
+cmd/mini-go-slash/main.go    # composition et démarrage
+internal/
+├── config/                 # configuration à l'exécution
+│   ├── config.go
+│   └── config_test.go
+├── links/                  # domaine et service métier
+│   ├── link.go
+│   ├── store.go            # interface consommée par Service
+│   ├── service.go
+│   └── ...
+├── storage/                # implémentations du contrat links.Store
+│   ├── memory_store.go
+│   ├── memory_store_test.go
+│   ├── postgres_store.go
+│   └── postgres_store_integration_test.go
+├── handler/
+└── inspector/
+migrations/                 # migrations SQL versionnées
+compose.test.yml            # PostgreSQL isolé pour les tests
+e2e/                        # parcours CRUD et persistance
+```
+
+```mermaid
+flowchart TD
+    H[Handler HTTP] --> S[links.Service]
+    S --> I[links.Store]
+    M[storage.MemoryStore] -.->|implémente| I
+    P[storage.PostgresStore] -.->|implémente| I
+    P --> D[(PostgreSQL)]
+```
+
+### 19.1 — Séparer le métier des implémentations de stockage
+
+**Exercice 1 — déplacer le store mémoire sans changer son comportement.**
+
+On part de tests verts. Il s'agit d'un refactoring : pas de nouveau comportement ni de nouveau test métier à inventer.
+
+1. Créer `internal/storage/`. Déplacer `memory_store.go` et `memory_store_test.go` depuis `internal/links/`, puis changer leur déclaration en `package storage`.
+2. Laisser `Store`, `Link`, `Service` et les erreurs métier dans `links`. Importer le package `links` dans `storage` et qualifier les références : `links.Link`, `links.ErrAliasAlreadyUsed`, `links.ErrLinkNotFound`. Les types de retour doivent toujours correspondre exactement à l'interface.
+3. Ajouter une assertion de conformité dans `memory_store.go` :
+
+```go
+var _ links.Store = (*MemoryStore)(nil)
+```
+
+Cette déclaration est vérifiée à la compilation. Elle ne crée pas de store fonctionnel : elle vérifie que le type pointeur `*MemoryStore` satisfait l'interface. Le compilateur produit une erreur s'il manque une méthode ou si sa signature diffère.
+
+**Exercice 2 — résoudre le cycle de dépendances des tests.**
+
+Le package `storage` importe `links` : il utilise les types du domaine. Le fichier `service_test.go`, actuellement en `package links`, ne peut donc pas importer `storage` sans créer le cycle `links -> storage -> links`.
+
+Passer `service_test.go` en `package links_test` (package de tests externe), importer `links` et `storage`, puis qualifier les références exportées. Par exemple :
+
+```go
+service := links.NewService(storage.NewMemoryStore())
+```
+
+Les doubles `failingStore` et `storeSpy` restent dans ce fichier. Adapter leurs signatures si nécessaire, notamment le type retourné par `List` : `[]links.Link`. Ne pas déplacer les tests de validation qui accèdent directement à des fonctions non exportées : ils restent en `package links`.
+
+Mettre aussi à jour le point d'entrée `cmd/mini-go-slash/main.go` et `internal/handler/handler_integration_test.go` pour qu'ils instancient `storage.NewMemoryStore()`.
+
+Dépendances : `storage -> links`, `handler -> links`, et `main -> storage, links, handler`. Le service ne connaît pas ses implémentations de stockage. Les interfaces Go restent près du code qui les consomme.
+
+```sh
+go test -v ./internal/storage ./internal/links ./internal/handler
+make fmt
+make check
+make test-race
+```
+
+Le Makefile couvre déjà `./internal/...`. Critère de validation : même comportement HTTP et même suite de tests verte, sans cycle d'import ni changement fonctionnel.
+
+### 19.2 — Configuration et connexion PostgreSQL (à faire)
+
+- Propager `context.Context` en premier argument des opérations du Store et du Service. Le handler transmet `r.Context()` aux méthodes métier et les doubles de test s'adaptent. Cela permet d'annuler les futures requêtes SQL en cas de timeout ou de déconnexion HTTP.
+- Créer `internal/config` et tester le chargement/validation de la configuration avant de l'intégrer à `main`. Conserver l'option `-addr` pour Playwright. Configuration envisagée : `APP_STORE=postgres|memory`, `DATABASE_URL` (obligatoire en mode postgres).
+- Construire le même binaire pour tous les environnements. La configuration et les identifiants sont fournis à l'exécution, jamais intégrés au binaire ou commités. En mode postgres, une configuration manquante ou une connexion impossible doit faire échouer le démarrage ; ne pas revenir silencieusement à la mémoire.
+- Préparer `compose.test.yml` : une instance PostgreSQL dédiée, port local distinct (par exemple 55432), base et utilisateur de test, healthcheck `pg_isready`. Le conteneur est conservé durant les redémarrages de l'application. `TEST_DATABASE_URL` est réservé aux tests et ne doit jamais utiliser les identifiants de production.
+- Installer le driver `github.com/jackc/pgx/v5/stdlib`, compatible avec `database/sql`. Découvrir `*sql.DB` (pool de connexions), `sql.Open`, `PingContext` avec timeout, `Close` et le cycle de vie du serveur.
+- Ne plus créer automatiquement `/docs` au démarrage lorsque la persistance est activée : un lien existant ne doit pas faire échouer un redémarrage et un lien supprimé ne doit pas réapparaître. Préparer les fixtures de test explicitement.
+
+### 19.3 — Migrations et CRUD PostgreSQL en TDD (à faire)
+
+Première migration : table `links`, colonne `alias TEXT PRIMARY KEY` et colonne `destination TEXT NOT NULL`. Une migration décrit une évolution du schéma de la base. La clé primaire garantit l'unicité, même si deux insertions arrivent simultanément. Préférer des migrations SQL versionnées à la simple création de tables à chaque démarrage.
+
+Écrire `PostgresStore` injecté avec un `*sql.DB`. Pour chaque méthode, écrire un test qui échoue, puis implémenter la requête :
+
+| Méthode | Points à découvrir |
+| --- | --- |
+| Insert | `ExecContext`, paramètres `$1, $2`, gestion du SQLSTATE 23505 avec `errors.As` vers `links.ErrAliasAlreadyUsed` |
+| Find | `QueryRowContext`, `Scan`, `sql.ErrNoRows` vers `links.ErrLinkNotFound` |
+| List | `QueryContext`, `rows.Next`, `Scan`, `rows.Close`, `rows.Err`, ordre stable (`ORDER BY alias COLLATE "C"`) et slice vide non nil |
+| Update / Delete | `ExecContext`, `RowsAffected` et gestion de l'alias absent |
+
+Toujours utiliser des paramètres SQL (jamais de concaténation d'entrées utilisateur). Le contrat et les erreurs métier restent identiques à ceux du MemoryStore ; le handler HTTP ne doit pas dépendre de pgx. Pour une panne technique, conserver l'erreur causale en l'enveloppant avec `%w` sans exposer les détails de la base au client HTTP.
+
+### 19.4 — Tests d'intégration sur la vraie base (à faire)
+
+Créer une suite dédiée `postgres_store_integration_test.go`, avec le build tag `//go:build integration`. Les tests rapides et le hook pre-commit continuent de fonctionner sans Docker. La cible dédiée `make test-integration` lance les tests avec `-tags=integration -count=1` et échoue si la configuration de test manque.
+
+Tester le contrat complet : liste initiale vide, création, doublon, lecture, ordre de liste, mise à jour et suppression, alias absent, insertions concurrentes, annulation d'une requête, fermeture puis réouverture du pool avec conservation des données. Utiliser `t.Cleanup` pour isoler et nettoyer les données de test (par exemple un schéma distinct par test), uniquement sur la base de test. Mutualiser les tests de contrat entre les deux stores lorsque c'est utile.
+
+### 19.5 — E2E de persistance et CI (à faire)
+
+Conserver le scénario Playwright CRUD actuel. Adapter sa fixture `/docs` pour qu'elle ne dépende plus d'un seed automatique. Ajouter un scénario ciblé avec un vrai PostgreSQL et plusieurs instances successives du même binaire :
+
+1. Créer un raccourci depuis l'UI, vérifier la liste et la redirection.
+2. Arrêter le processus Go, sans arrêter PostgreSQL ; redémarrer le binaire et vérifier la présence et la redirection.
+3. Modifier la destination, redémarrer et vérifier la nouvelle redirection.
+4. Supprimer le raccourci, redémarrer et vérifier liste, absence et HTTP 404.
+
+Le scénario gère le cycle de vie des processus et attend la disponibilité du serveur. Il utilise une base de test isolée et nettoie les processus et fixtures. Une simple actualisation de page ne suffit pas à prouver la persistance.
+
+Ajouter les commandes dédiées au Makefile et au README. Dans GitHub Actions, démarrer PostgreSQL avec un service container et un healthcheck, passer la configuration de test aux suites d'intégration et E2E et conserver les rapports Playwright en cas d'échec. Pas de credentials de production en CI.
+
 ## Étapes à venir
 
-1. **Persistance SQLite.** Implémenter `Store` avec `database/sql`, migrations, tests d'intégration et conservation des liens après redémarrage.
-2. **Déploiement local.** Dockerfile multi-stage, Compose, volume persistant, Caddy, DNS local (pas d'exposition publique sans contrôle d'accès).
+1. **Déploiement local.** Dockerfile multi-stage, Compose, volume persistant, Caddy, DNS local (pas d'exposition publique sans contrôle d'accès).
 
 ### Évolutions après MVP
 
