@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -21,7 +22,7 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-func (s *MemoryStore) Insert(alias, destination string) error {
+func (s *MemoryStore) Insert(_ context.Context, alias, destination string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, exists := s.links[alias]
@@ -32,7 +33,7 @@ func (s *MemoryStore) Insert(alias, destination string) error {
 	return nil
 }
 
-func (s *MemoryStore) Find(alias string) (string, error) {
+func (s *MemoryStore) Find(_ context.Context, alias string) (string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	destination, exists := s.links[alias]
@@ -42,7 +43,7 @@ func (s *MemoryStore) Find(alias string) (string, error) {
 	return destination, nil
 }
 
-func (s *MemoryStore) Update(alias, destination string) error {
+func (s *MemoryStore) Update(_ context.Context, alias, destination string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, exists := s.links[alias]
@@ -53,7 +54,7 @@ func (s *MemoryStore) Update(alias, destination string) error {
 	return nil
 }
 
-func (s *MemoryStore) Delete(alias string) error {
+func (s *MemoryStore) Delete(_ context.Context, alias string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, exists := s.links[alias]
@@ -64,7 +65,7 @@ func (s *MemoryStore) Delete(alias string) error {
 	return nil
 }
 
-func (s *MemoryStore) List() ([]links.Link, error) {
+func (s *MemoryStore) List(_ context.Context) ([]links.Link, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 

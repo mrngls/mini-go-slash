@@ -13,7 +13,7 @@ make setup
 make dev
 ```
 
-Le serveur affiche son adresse au démarrage (`http://127.0.0.1:8080` par défaut). La page d'accueil React permet de créer, consulter, modifier et supprimer des raccourcis. Le stockage est actuellement en mémoire (les données sont perdues au redémarrage). Le raccourci `/docs` redirige vers la documentation Go. `make build` construit le frontend et le binaire Go autonome. Pour travailler sur le frontend avec rechargement à chaud, lancer `make frontend-dev` dans un autre terminal (le backend doit tourner).
+Le serveur affiche son adresse au démarrage (`http://127.0.0.1:8080` par défaut). La page d'accueil React permet de créer, consulter, modifier et supprimer des raccourcis. Le stockage est actuellement en mémoire (les données sont perdues au redémarrage). Aucun raccourci n’est créé automatiquement au démarrage. `make build` construit le frontend et le binaire Go autonome. Pour travailler sur le frontend avec rechargement à chaud, lancer `make frontend-dev` dans un autre terminal (le backend doit tourner).
 
 ## Tests
 

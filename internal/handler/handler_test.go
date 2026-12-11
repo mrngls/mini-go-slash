@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,43 +15,43 @@ import (
 )
 
 type linkServiceStub struct {
-	resolve func(alias string) (string, error)
-	get     func(alias string) (links.Link, error)
-	create  func(alias string, destination string) error
-	update  func(alias, destination string) error
-	delete  func(alias string) error
-	list    func() ([]links.Link, error)
+	resolve func(ctx context.Context, alias string) (string, error)
+	get     func(ctx context.Context, alias string) (links.Link, error)
+	create  func(ctx context.Context, alias string, destination string) error
+	update  func(ctx context.Context, alias, destination string) error
+	delete  func(ctx context.Context, alias string) error
+	list    func(ctx context.Context) ([]links.Link, error)
 }
 
-func (s linkServiceStub) Resolve(alias string) (string, error) {
-	return s.resolve(alias)
+func (s linkServiceStub) Resolve(ctx context.Context, alias string) (string, error) {
+	return s.resolve(ctx, alias)
 }
 
-func (s linkServiceStub) Get(alias string) (links.Link, error) {
-	return s.get(alias)
+func (s linkServiceStub) Get(ctx context.Context, alias string) (links.Link, error) {
+	return s.get(ctx, alias)
 }
 
-func (s linkServiceStub) Create(alias string, destination string) error {
-	return s.create(alias, destination)
+func (s linkServiceStub) Create(ctx context.Context, alias string, destination string) error {
+	return s.create(ctx, alias, destination)
 }
 
-func (s linkServiceStub) Update(alias, destination string) error {
-	return s.update(alias, destination)
+func (s linkServiceStub) Update(ctx context.Context, alias, destination string) error {
+	return s.update(ctx, alias, destination)
 }
 
-func (s linkServiceStub) Delete(alias string) error {
-	return s.delete(alias)
+func (s linkServiceStub) Delete(ctx context.Context, alias string) error {
+	return s.delete(ctx, alias)
 }
 
-func (s linkServiceStub) List() ([]links.Link, error) {
-	return s.list()
+func (s linkServiceStub) List(ctx context.Context) ([]links.Link, error) {
+	return s.list(ctx)
 }
 
 func TestRedirect(t *testing.T) {
 	want := "https://go.dev/doc/"
 
 	service := linkServiceStub{
-		resolve: func(alias string) (string, error) {
+		resolve: func(ctx context.Context, alias string) (string, error) {
 			if alias != "docs" {
 				t.Errorf("Resolve() alias = %q, want %q", alias, "docs")
 			}
@@ -76,7 +77,7 @@ func TestCreateLink(t *testing.T) {
 	calls := 0
 
 	service := linkServiceStub{
-		create: func(alias, destination string) error {
+		create: func(ctx context.Context, alias, destination string) error {
 			calls++
 
 			if alias != "docs" || destination != "https://go.dev/doc/" {
@@ -162,7 +163,7 @@ func TestListLinks(t *testing.T) {
 		{"nil", nil, []map[string]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := linkServiceStub{list: func() ([]links.Link, error) { return tc.list, nil }}
+			service := linkServiceStub{list: func(ctx context.Context) ([]links.Link, error) { return tc.list, nil }}
 			req := httptest.NewRequest(http.MethodGet, "/api/links", nil)
 			rec := httptest.NewRecorder()
 			NewHandler(service).Routes().ServeHTTP(rec, req)
@@ -185,7 +186,7 @@ func TestListLinks(t *testing.T) {
 }
 
 func TestListLinksStoreError(t *testing.T) {
-	service := linkServiceStub{list: func() ([]links.Link, error) { return nil, errors.New("storage unavailable") }}
+	service := linkServiceStub{list: func(ctx context.Context) ([]links.Link, error) { return nil, errors.New("storage unavailable") }}
 	req := httptest.NewRequest(http.MethodGet, "/api/links", nil)
 	rec := httptest.NewRecorder()
 	NewHandler(service).Routes().ServeHTTP(rec, req)
@@ -201,7 +202,7 @@ func TestListLinksStoreError(t *testing.T) {
 func TestGetLink(t *testing.T) {
 	want := links.Link{Alias: "docs", Destination: "https://go.dev/"}
 	calls := 0
-	service := linkServiceStub{get: func(alias string) (links.Link, error) {
+	service := linkServiceStub{get: func(ctx context.Context, alias string) (links.Link, error) {
 		calls++
 		if alias != want.Alias {
 			t.Errorf("Get() alias = %q, want %q", alias, want.Alias)
@@ -241,7 +242,7 @@ func TestGetLinkErrors(t *testing.T) {
 		{"store_error", errors.New("storage unavailable"), http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			service := linkServiceStub{get: func(alias string) (links.Link, error) { return links.Link{}, tc.err }}
+			service := linkServiceStub{get: func(ctx context.Context, alias string) (links.Link, error) { return links.Link{}, tc.err }}
 			req := httptest.NewRequest(http.MethodGet, "/api/links/docs", nil)
 			rec := httptest.NewRecorder()
 			NewHandler(service).Routes().ServeHTTP(rec, req)
@@ -270,7 +271,7 @@ func TestUpdateLink(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			service := linkServiceStub{update: func(alias, url string) error {
+			service := linkServiceStub{update: func(ctx context.Context, alias, url string) error {
 				calls++
 				if alias != "docs" || url != destination {
 					t.Errorf("Update(%q, %q), want (%q, %q)", alias, url, "docs", destination)
@@ -307,7 +308,7 @@ func TestDeleteLink(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			service := linkServiceStub{delete: func(alias string) error {
+			service := linkServiceStub{delete: func(ctx context.Context, alias string) error {
 				calls++
 				if alias != "docs" {
 					t.Errorf("Delete() alias = %q, want %q", alias, "docs")

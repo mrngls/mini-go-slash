@@ -1,9 +1,11 @@
 package links
 
+import "context"
+
 type Store interface {
-	Insert(alias, destination string) error
-	Find(alias string) (string, error)
-	List() ([]Link, error)
-	Update(alias, destination string) error
-	Delete(alias string) error
+	Insert(ctx context.Context, alias, destination string) error
+	Find(ctx context.Context, alias string) (string, error)
+	List(ctx context.Context) ([]Link, error)
+	Update(ctx context.Context, alias, destination string) error
+	Delete(ctx context.Context, alias string) error
 }

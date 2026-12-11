@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -11,12 +12,12 @@ import (
 )
 
 type LinkService interface {
-	Resolve(alias string) (string, error)
-	Get(alias string) (links.Link, error)
-	Create(alias, destination string) error
-	List() ([]links.Link, error)
-	Update(alias, destination string) error
-	Delete(alias string) error
+	Resolve(ctx context.Context, alias string) (string, error)
+	Get(ctx context.Context, alias string) (links.Link, error)
+	Create(ctx context.Context, alias, destination string) error
+	List(ctx context.Context) ([]links.Link, error)
+	Update(ctx context.Context, alias, destination string) error
+	Delete(ctx context.Context, alias string) error
 }
 
 type Handler struct {
@@ -45,7 +46,7 @@ func (h *Handler) Routes() http.Handler {
 
 func (h *Handler) redirect(w http.ResponseWriter, r *http.Request) {
 	alias := r.PathValue("alias")
-	destination, err := h.links.Resolve(alias)
+	destination, err := h.links.Resolve(r.Context(), alias)
 	if err != nil {
 		writeLinkError(w, err)
 		return
@@ -66,7 +67,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.links.Create(alias, input.URL); err != nil {
+	if err := h.links.Create(r.Context(), alias, input.URL); err != nil {
 		writeLinkError(w, err)
 		return
 	}
@@ -83,7 +84,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.links.Update(alias, input.URL); err != nil {
+	if err := h.links.Update(r.Context(), alias, input.URL); err != nil {
 		writeLinkError(w, err)
 		return
 	}
@@ -93,7 +94,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	alias := r.PathValue("alias")
 
-	if err := h.links.Delete(alias); err != nil {
+	if err := h.links.Delete(r.Context(), alias); err != nil {
 		writeLinkError(w, err)
 		return
 	}
@@ -101,7 +102,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
-	items, err := h.links.List()
+	items, err := h.links.List(r.Context())
 	if err != nil {
 		writeLinkError(w, err)
 		return
@@ -115,7 +116,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	alias := r.PathValue("alias")
-	link, err := h.links.Get(alias)
+	link, err := h.links.Get(r.Context(), alias)
 	if err != nil {
 		writeLinkError(w, err)
 		return

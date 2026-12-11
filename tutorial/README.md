@@ -1838,15 +1838,16 @@ Le serveur crée son listener avec `net.Listen`, affiche l'adresse HTTP réellem
 
 ### Test E2E — un seul scénario de cycle de vie
 
-Dans `e2e/links.spec.ts`, on regroupe le parcours dans trois `test.step` lisibles, avec un alias unique pour ne pas dépendre des autres exécutions. Les destinations sont des URL locales distinctes, afin de vérifier les redirections sans dépendre d'un site tiers.
+Dans `e2e/links.spec.ts`, on regroupe le parcours dans quatre `test.step` lisibles, avec un alias unique pour ne pas dépendre des autres exécutions. Les destinations sont des URL locales distinctes, afin de vérifier les redirections sans dépendre d'un site tiers.
 
 | Étape | Assertions |
 | --- | --- |
+| État initial | L’API renvoie une liste vide et l’interface affiche « Aucun raccourci pour le moment. ». |
 | Create | Le lien apparaît dans la liste avec sa destination, et le clic redirige vers celle-ci. |
 | Update | La liste présente la nouvelle URL, l'ancienne disparaît, et le lien redirige vers la nouvelle destination. |
 | Delete | Le lien disparaît de la liste, y compris après rechargement, et l'accès à l'alias renvoie 404 sans redirection. |
 
-Chaque étape vérifie aussi la présence du lien initial `/docs`. Playwright lance `make build` puis le vrai binaire Go. Les locators accessibles (`getByRole`, `getByLabel`) résistent aux changements de CSS. Les assertions attendent les mises à jour asynchrones sans utiliser de délais fixes.
+Depuis l’étape 19.2, le scénario part d’un stockage vide, crée son propre raccourci et vérifie qu’il est de nouveau vide après suppression. Aucun seed au démarrage n’est nécessaire. Playwright lance `make build` puis le vrai binaire Go. Les locators accessibles (`getByRole`, `getByLabel`) résistent aux changements de CSS. Les assertions attendent les mises à jour asynchrones sans utiliser de délais fixes.
 
 Le parcours a été vérifié dans un navigateur réel sur le binaire construit, avec un 404 HTTP après suppression. L'exécution du runner Playwright depuis la session de développement reste à confirmer : le lancement des navigateurs headless est bloqué par les permissions macOS de cette session.
 
@@ -2048,7 +2049,7 @@ func (s *Service) Resolve(ctx context.Context, alias string) (string, error) {
 }
 ```
 
-Dans les handlers, passer `r.Context()` à chaque appel. Pour les tests, utiliser `t.Context()` ; pour l'actuel seed au démarrage, `context.Background()`. Adapter aussi les fonctions de rappel des stubs de handler pour qu'elles puissent recevoir le contexte. Vérifier `make test` après le refactoring.
+Dans les handlers, passer `r.Context()` à chaque appel. Pour les tests, utiliser `t.Context()`. Supprimer le seed automatique de `/docs` au démarrage et adapter le scénario E2E pour partir d’un stockage vide. Adapter aussi les fonctions de rappel des stubs de handler pour qu'elles puissent recevoir le contexte. Vérifier `make test` après le refactoring.
 
 Ajouter un exercice TDD : un store spy capture le contexte reçu par `Find`. Le test appelle `Resolve` avec un contexte identifiable (par exemple un contexte issu de `context.WithCancel(t.Context())` avec `defer cancel()`) puis vérifie que le spy reçoit ce contexte. Si le service le remplace par `context.Background()`, le test doit échouer. Le handler doit transmettre le contexte de la requête, y compris ses signaux d'annulation. Voir [la documentation Go](https://go.dev/doc/database/cancel-operations).
 
@@ -2248,7 +2249,7 @@ make test-race
 go test -tags=integration -count=1 -v ./internal/storage
 ```
 
-À ce stade, le programme en production tourne toujours sur MemoryStore. À l'étape suivante : migrations, PostgresStore, remplacement du seed automatique de /docs par des fixtures de test et composition à partir de Config. Les commandes Compose et d'intégration seront alors ajoutées au Makefile et au README du projet.
+À ce stade, le programme en production tourne toujours sur MemoryStore. À l'étape suivante : migrations, PostgresStore et composition à partir de Config. Le seed automatique de /docs a déjà été retiré. Les commandes Compose et d'intégration seront alors ajoutées au Makefile et au README du projet.
 
 ### 19.3 — Migrations et CRUD PostgreSQL en TDD (à faire)
 
@@ -2273,7 +2274,7 @@ Tester le contrat complet : liste initiale vide, création, doublon, lecture, or
 
 ### 19.5 — E2E de persistance et CI (à faire)
 
-Conserver le scénario Playwright CRUD actuel. Adapter sa fixture `/docs` pour qu'elle ne dépende plus d'un seed automatique. Ajouter un scénario ciblé avec un vrai PostgreSQL et plusieurs instances successives du même binaire :
+Conserver le scénario Playwright CRUD actuel, autonome et démarrant sur un stockage vide. Ajouter un scénario ciblé avec un vrai PostgreSQL et plusieurs instances successives du même binaire :
 
 1. Créer un raccourci depuis l'UI, vérifier la liste et la redirection.
 2. Arrêter le processus Go, sans arrêter PostgreSQL ; redémarrer le binaire et vérifier la présence et la redirection.

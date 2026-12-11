@@ -17,10 +17,6 @@ func main() {
 	store := storage.NewMemoryStore()
 	service := links.NewService(store)
 
-	if err := service.Create("docs", "https://go.dev/doc/"); err != nil {
-		log.Fatal(err)
-	}
-
 	h := handler.NewHandler(service)
 
 	listener, err := net.Listen("tcp", *addr)

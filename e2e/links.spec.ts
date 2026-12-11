@@ -9,11 +9,18 @@ test('cycle de vie complet d’un raccourci', async ({ page, baseURL }) => {
     const table = page.getByRole('table', { name: 'Raccourcis' });
     const shortcut = page.getByRole('link', { name: path, exact: true });
     const row = table.getByRole('row').filter({ has: shortcut });
-    const seed = table.getByRole('link', { name: '/docs', exact: true });
+    const rows = table.locator('tbody').getByRole('row');
+    const emptyState = page.getByText('Aucun raccourci pour le moment.', { exact: true });
 
-    await page.goto('/');
-    await expect(seed).toBeVisible();
-    await expect(row).toHaveCount(0);
+    await test.step('stockage initial vide', async () => {
+        const response = await page.request.get('/api/links');
+        await expect(response).toBeOK();
+        expect(await response.json()).toEqual([]);
+
+        await page.goto('/');
+        await expect(emptyState).toBeVisible();
+        await expect(table).toHaveCount(0);
+    });
 
     await test.step('création, liste et redirection', async () => {
         await page.getByRole('button', { name: 'Créer un raccourci' }).click();
@@ -22,7 +29,7 @@ test('cycle de vie complet d’un raccourci', async ({ page, baseURL }) => {
         await page.getByRole('button', { name: 'Créer', exact: true }).click();
         await expect(row).toHaveCount(1);
         await expect(row).toContainText(initialURL);
-        await expect(seed).toBeVisible();
+        await expect(rows).toHaveCount(1);
         await shortcut.click();
         await expect(page).toHaveURL(initialURL);
         await expect(row).toContainText(initialURL);
@@ -37,7 +44,7 @@ test('cycle de vie complet d’un raccourci', async ({ page, baseURL }) => {
         await expect(row).toHaveCount(1);
         await expect(row).toContainText(updatedURL);
         await expect(row).not.toContainText(initialURL);
-        await expect(seed).toBeVisible();
+        await expect(rows).toHaveCount(1);
         await shortcut.click();
         await expect(page).toHaveURL(updatedURL);
         await expect(row).toContainText(updatedURL);
@@ -45,17 +52,21 @@ test('cycle de vie complet d’un raccourci', async ({ page, baseURL }) => {
 
     await test.step('suppression, liste et absence de redirection', async () => {
         await row.getByRole('button', { name: 'Supprimer' }).click();
-        await expect(row).toHaveCount(0);
-        await expect(seed).toBeVisible();
+        await expect(emptyState).toBeVisible();
+        await expect(table).toHaveCount(0);
+
         await page.reload();
-        await expect(seed).toBeVisible();
-        await expect(row).toHaveCount(0);
+        await expect(emptyState).toBeVisible();
+        await expect(table).toHaveCount(0);
 
         const response = await page.goto(path);
         expect(response?.status()).toBe(404);
         await expect(page).toHaveURL(new URL(path, baseURL).href);
+
         await page.goto('/');
-        await expect(seed).toBeVisible();
-        await expect(row).toHaveCount(0);
+        await expect(emptyState).toBeVisible();
+        const listResponse = await page.request.get('/api/links');
+        await expect(listResponse).toBeOK();
+        expect(await listResponse.json()).toEqual([]);
     });
 });

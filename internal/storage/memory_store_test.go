@@ -24,9 +24,9 @@ func TestMemoryStoreConcurrentInsert(t *testing.T) {
 		go func(index int) {
 			defer wg.Done()
 
-			results[index] = store.Insert("docs", destination)
+			results[index] = store.Insert(t.Context(), "docs", destination)
 
-			got, err := store.Find("docs")
+			got, err := store.Find(t.Context(), "docs")
 			if err != nil || got != destination {
 				t.Errorf("Find() = (%q, %v), want (%q, nil)",
 					got, err, destination)
@@ -61,7 +61,7 @@ func TestMemoryStoreConcurrentCRUD(t *testing.T) {
 
 	for i := 0; i < workers; i++ {
 		alias := fmt.Sprintf("link-%d", i)
-		if err := store.Insert(alias, initial); err != nil {
+		if err := store.Insert(t.Context(), alias, initial); err != nil {
 			t.Fatalf("Insert(%q) = %v, want nil", alias, err)
 		}
 	}
@@ -76,23 +76,23 @@ func TestMemoryStoreConcurrentCRUD(t *testing.T) {
 			<-start
 
 			alias := fmt.Sprintf("link-%d", index)
-			if err := store.Update(alias, updated); err != nil {
+			if err := store.Update(t.Context(), alias, updated); err != nil {
 				t.Errorf("Update(%q) = %v, want nil", alias, err)
 				return
 			}
 
-			got, err := store.Find(alias)
+			got, err := store.Find(t.Context(), alias)
 			if err != nil || got != updated {
 				t.Errorf("Find(%q) = (%q, %v), want (%q, nil)", alias, got, err, updated)
 			}
 
-			items, err := store.List()
+			items, err := store.List(t.Context())
 			want := links.Link{Alias: alias, Destination: updated}
 			if err != nil || !slices.Contains(items, want) {
 				t.Errorf("List() = (%v, %v), want slice containing %v and nil", items, err, want)
 			}
 
-			if err := store.Delete(alias); err != nil {
+			if err := store.Delete(t.Context(), alias); err != nil {
 				t.Errorf("Delete(%q) = %v, want nil", alias, err)
 			}
 		}(i)
@@ -101,7 +101,7 @@ func TestMemoryStoreConcurrentCRUD(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	got, err := store.List()
+	got, err := store.List(t.Context())
 	if err != nil || len(got) != 0 {
 		t.Errorf("List() = (%v, %v), want empty slice and nil", got, err)
 	}
@@ -111,17 +111,17 @@ func TestMemoryStoreUpdateExisting(t *testing.T) {
 	store := NewMemoryStore()
 	alias := "docs"
 
-	if err := store.Insert(alias, "https://go.dev/"); err != nil {
+	if err := store.Insert(t.Context(), alias, "https://go.dev/"); err != nil {
 		t.Fatalf("Insert(%q) = %v, want nil", alias, err)
 	}
 
 	want := "https://go.dev/doc/"
 
-	if err := store.Update(alias, want); err != nil {
+	if err := store.Update(t.Context(), alias, want); err != nil {
 		t.Fatalf("Update(%q, %q) = %v, want nil", alias, want, err)
 	}
 
-	got, err := store.Find(alias)
+	got, err := store.Find(t.Context(), alias)
 	if err != nil {
 		t.Fatalf("Find(%q) error = %v, want nil", alias, err)
 	}
@@ -136,7 +136,7 @@ func TestMemoryStoreUpdateMissingAlias(t *testing.T) {
 	alias := "docs"
 	dest := "https://go.dev/doc/"
 
-	if err := store.Update(alias, dest); !errors.Is(err, links.ErrLinkNotFound) {
+	if err := store.Update(t.Context(), alias, dest); !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Update(%q, %q) = %v, want ErrLinkNotFound", alias, dest, err)
 	}
 }
@@ -145,17 +145,17 @@ func TestMemoryStoreDeleteExisting(t *testing.T) {
 	store := NewMemoryStore()
 	alias := "docs"
 
-	if err := store.Insert(alias, "https://go.dev/"); err != nil {
+	if err := store.Insert(t.Context(), alias, "https://go.dev/"); err != nil {
 		t.Fatalf("Insert(%q) = %v, want nil", alias, err)
 	}
 
 	want := "https://go.dev/doc/"
 
-	if err := store.Delete(alias); err != nil {
+	if err := store.Delete(t.Context(), alias); err != nil {
 		t.Fatalf("Update(%q, %q) = %v, want nil", alias, want, err)
 	}
 
-	_, err := store.Find(alias)
+	_, err := store.Find(t.Context(), alias)
 	if !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Find(%q) error = %v, want ErrLinkNotFound", alias, err)
 	}
@@ -165,14 +165,14 @@ func TestMemoryStoreDeleteMissing(t *testing.T) {
 	store := NewMemoryStore()
 	alias := "docs"
 
-	if err := store.Delete(alias); !errors.Is(err, links.ErrLinkNotFound) {
+	if err := store.Delete(t.Context(), alias); !errors.Is(err, links.ErrLinkNotFound) {
 		t.Errorf("Delete(%q) = %v, want ErrLinkNotFound", alias, err)
 	}
 }
 
 func TestMemoryStoreListEmpty(t *testing.T) {
 	store := NewMemoryStore()
-	slice, err := store.List()
+	slice, err := store.List(t.Context())
 
 	if err != nil {
 		t.Fatalf("List()= %v, want nil", err)
@@ -192,17 +192,17 @@ func TestMemoryStoreListExisting(t *testing.T) {
 	dest2 := "https://example.com/"
 	aliasThirdAlpha := "c"
 	dest3 := "https://example.com/"
-	if err := store.Insert(aliasFirstAlpha, dest1); err != nil {
+	if err := store.Insert(t.Context(), aliasFirstAlpha, dest1); err != nil {
 		t.Fatalf("Insert() = %v, want nil", err)
 	}
-	if err := store.Insert(aliasThirdAlpha, dest3); err != nil {
+	if err := store.Insert(t.Context(), aliasThirdAlpha, dest3); err != nil {
 		t.Fatalf("Insert() = %v, want nil", err)
 	}
-	if err := store.Insert(aliasSecondAlpha, dest3); err != nil {
+	if err := store.Insert(t.Context(), aliasSecondAlpha, dest3); err != nil {
 		t.Fatalf("Insert() = %v, want nil", err)
 	}
 
-	slice, err := store.List()
+	slice, err := store.List(t.Context())
 
 	if err != nil {
 		t.Fatalf("List()= %v, want nil", err)
@@ -218,16 +218,16 @@ func TestMemoryStoreChangingSlice(t *testing.T) {
 	alias := "docs"
 	dest := "https://go.dev/doc/"
 
-	if err := store.Insert(alias, dest); err != nil {
+	if err := store.Insert(t.Context(), alias, dest); err != nil {
 		t.Fatalf("Insert() = %v, want nil", err)
 	}
 
-	slice, err := store.List()
+	slice, err := store.List(t.Context())
 	if err != nil {
 		t.Fatalf("List()= %v, want nil", err)
 	}
 	slice[0] = links.Link{Alias: "wrongAlias", Destination: dest}
-	newSlice, _ := store.List()
+	newSlice, _ := store.List(t.Context())
 	want := []links.Link{{Alias: alias, Destination: dest}}
 	if !slices.Equal(newSlice, want) {
 		t.Errorf("Changing Slice should not change value in storage: %q", newSlice)
