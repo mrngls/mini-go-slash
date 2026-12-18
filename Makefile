@@ -4,6 +4,7 @@ APP := mini-go-slash
 PKG := ./cmd/$(APP)
 BIN := bin/$(APP)
 GO_PACKAGES := ./cmd/... ./internal/...
+POSTGRES_TESTS := ^TestPostgres
 
 LINTER_VERSION := v2.15.0
 LINTER := .local/bin/golangci-lint
@@ -14,7 +15,7 @@ $(LINTER): Makefile
 	mkdir -p .local/bin
 	GOBIN="$(CURDIR)/.local/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(LINTER_VERSION)
 
-.PHONY: setup hooks-install dev build frontend-dev frontend-build frontend-typecheck frontend-lint test test-race cover fmt fmt-check vet check tools lint e2e-setup e2e
+.PHONY: setup hooks-install dev build frontend-dev frontend-build frontend-typecheck frontend-lint test test-integration test-race cover fmt fmt-check vet check tools lint e2e-setup e2e
 
 setup: tools
 	go mod download
@@ -44,13 +45,16 @@ build: frontend-build
 	go build -o $(BIN) $(PKG)
 
 test:
-	go test $(GO_PACKAGES)
+	go test -skip "$(POSTGRES_TESTS)" $(GO_PACKAGES)
+
+test-integration:
+	go test -count=1 -run "$(POSTGRES_TESTS)" ./internal/storage
 
 test-race:
-	go test -race $(GO_PACKAGES)
+	go test -race -skip "$(POSTGRES_TESTS)" $(GO_PACKAGES)
 
 cover:
-	go test -coverprofile=coverage.out $(GO_PACKAGES)
+	go test -skip "$(POSTGRES_TESTS)" -coverprofile=coverage.out $(GO_PACKAGES)
 	go tool cover -func=coverage.out
 
 fmt: tools
