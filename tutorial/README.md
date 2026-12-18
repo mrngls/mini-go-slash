@@ -1965,9 +1965,9 @@ internal/
 │   ├── postgres_store.go
 │   └── postgres_store_integration_test.go
 ├── handler/
-└── inspector/
+├── inspector/
+└── testdb/postgres.go      # PostgreSQL isolé avec Testcontainers
 migrations/                 # migrations SQL versionnées
-compose.test.yml            # PostgreSQL isolé pour les tests
 e2e/                        # parcours CRUD et persistance
 ```
 
@@ -2086,7 +2086,6 @@ La configuration finale sera consommée dans `main`, sans changer le binaire sel
 | APP_STORE | `postgres` par défaut ; `memory` autorisé explicitement ; toute autre valeur est une erreur |
 | APP_ADDR | `127.0.0.1:8080` par défaut ; surcharge possible |
 | DATABASE_URL | obligatoire en mode postgres (non vide/non blanche) ; ignorée en mode memory |
-| TEST_DATABASE_URL | uniquement lue par la suite d'intégration ; ne doit jamais être utilisée implicitement par Load |
 
 Écrire les tests avant l'implémentation. Exemple de test Red :
 
@@ -2106,7 +2105,7 @@ func TestLoadMemoryDefaults(t *testing.T) {
 }
 ```
 
-Cas à couvrir : mode mémoire sans DSN, postgres avec DSN de test factice, valeur par défaut postgres avec DSN, absence de DSN quand postgres est demandé, DSN de test seule sans DATABASE_URL (doit échouer), valeur de store invalide, adresse personnalisée. Définir au besoin des erreurs sentinelles et les vérifier avec `errors.Is`.
+Cas à couvrir : mode mémoire sans DSN, postgres avec DSN de test factice, valeur par défaut postgres avec DSN, absence de DSN quand postgres est demandé, valeur de store invalide, adresse personnalisée. Définir au besoin des erreurs sentinelles et les vérifier avec `errors.Is`.
 
 Utiliser `os.Getenv` et une validation simple ; `pgx` validera ensuite la syntaxe de la DSN. `t.Setenv` restaure l'environnement à la fin du test et ne se combine pas avec `t.Parallel` (l'environnement est global au processus). Réinitialiser les variables pertinentes dans chaque test pour ne pas dépendre de l'environnement réel.
 
@@ -2116,120 +2115,33 @@ Les vraies DSN sont confidentielles : ne pas les afficher, les inscrire dans les
 go test -v ./internal/config
 ```
 
-#### Exercice 3 — démarrer PostgreSQL de test
+#### Exercice 3 — démarrer PostgreSQL depuis les tests
 
-Créer `compose.test.yml` à la racine :
+Démarrer Docker puis lancer `TestPostgresSchemaIsolation` avec la flèche de l'éditeur. Pour lancer toute la suite PostgreSQL, utiliser `make test-integration`. Aucun build tag ni variable d'environnement à définir.
 
-```yaml
-name: mini-go-slash-test
-services:
-    postgres:
-        image: postgres:17-alpine
-        environment:
-            POSTGRES_USER: mini_test
-            POSTGRES_PASSWORD: mini_test
-            POSTGRES_DB: mini_go_slash_test
-        ports:
-            - "127.0.0.1:55432:5432"
-        tmpfs:
-            - /var/lib/postgresql/data
-        healthcheck:
-            test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "mini_test", "-d", "mini_go_slash_test"]
-            interval: 2s
-            timeout: 3s
-            retries: 15
+Le package `internal/testdb` expose une seule fonction. Elle reçoit le test courant et le fait échouer si le démarrage ou la création du schéma échoue.
+
+```go
+dsn := testdb.SetupTestDatabase(t)
+db, err := OpenPostgres(t.Context(), dsn)
 ```
 
-PostgreSQL 17 est une version majeure supportée ; conserver la même majeure pour la future production. Le port 55432 évite le port PostgreSQL habituel de la machine ; 5432 est le port interne du conteneur. Les credentials fixes sont réservés à ce conteneur de test. Le stockage `tmpfs` disparaît à l'arrêt du conteneur, mais reste disponible si l'on redémarre seulement l'application Go. La base de test sera isolée de toute base réelle.
+- Au premier appel, `postgres.Run` démarre PostgreSQL avec Testcontainers. `postgres.BasicWaitStrategies()` attend que le serveur accepte les connexions. `ConnectionString` fournit l'adresse et le port attribué par Docker.
+- `sync.OnceValues` mémorise la DSN du conteneur et l'erreur éventuelle pour tout le processus de test, même si plusieurs tests démarrent en parallèle.
+- Chaque appel crée un schéma vierge et ajoute `search_path` à la DSN. Deux tests peuvent ainsi créer chacun une table `links`. `TestPostgresSchemaIsolation` vérifie aussi qu'un second pool ouvert avec la même DSN retrouve les données.
+- Le nettoyage automatique de Testcontainers (Ryuk) supprime le conteneur à la fin du processus. Chaque test reste responsable de fermer ses propres pools avec `t.Cleanup`.
 
-```sh
-docker compose -f compose.test.yml up -d --wait
-docker compose -f compose.test.yml ps
-docker compose -f compose.test.yml exec postgres psql -U mini_test -d mini_go_slash_test -c 'SELECT 1;'
-```
-
-Pour exécuter nos futurs tests Go :
-
-```sh
-export TEST_DATABASE_URL='postgres://mini_test:mini_test@127.0.0.1:55432/mini_go_slash_test?sslmode=disable'
-```
-
-`sslmode=disable` est réservé à cet environnement local isolé. Pour arrêter le service et supprimer les données de test éphémères : `docker compose -f compose.test.yml down`. Ne jamais exécuter de nettoyage de test sur une base de production.
+Les commandes `make test`, `make test-race` et `make check` filtrent les tests préfixés par `TestPostgres`. Elles fonctionnent sans moteur Docker.
 
 #### Exercice 4 — ouvrir un pool de connexions
 
-Ajouter le driver PostgreSQL :
+Le package standard `database/sql` gère le pool. Le driver pgx fournit le protocole PostgreSQL pour ce pool. Le test `TestPostgresOpen` appelle `OpenPostgres` avec la DSN de son schéma puis exécute `SELECT 1`.
 
 ```sh
-go get github.com/jackc/pgx/v5/stdlib
+go test -count=1 -v -run '^TestPostgresOpen$' ./internal/storage
 ```
 
-Le package `database/sql` fait partie de la bibliothèque standard ; le driver pgx fournit le protocole PostgreSQL. Commencer par créer `internal/storage/postgres.go` avec le squelette suivant :
-
-```go
-package storage
-
-import (
-    "context"
-    "database/sql"
-)
-
-func OpenPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
-    // À implémenter.
-    return nil, nil
-}
-```
-
-Avant d'implémenter, créer `internal/storage/postgres_integration_test.go` :
-
-```go
-//go:build integration
-
-package storage
-
-import (
-    "context"
-    "os"
-    "testing"
-    "time"
-)
-
-func TestOpenPostgres(t *testing.T) {
-    dsn := os.Getenv("TEST_DATABASE_URL")
-    if dsn == "" {
-        t.Fatal("TEST_DATABASE_URL is required")
-    }
-    ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-    defer cancel()
-
-    db, err := OpenPostgres(ctx, dsn)
-    if err != nil {
-        t.Fatalf("OpenPostgres() error = %v, want nil", err)
-    }
-    if db == nil {
-        t.Fatal("OpenPostgres() = nil, want a database pool")
-    }
-    t.Cleanup(func() {
-        if err := db.Close(); err != nil {
-            t.Errorf("Close() error = %v, want nil", err)
-        }
-    })
-
-    var got int
-    if err := db.QueryRowContext(ctx, "SELECT 1").Scan(&got); err != nil {
-        t.Fatalf("SELECT 1 error = %v, want nil", err)
-    }
-    if got != 1 {
-        t.Errorf("SELECT 1 = %d, want 1", got)
-    }
-}
-```
-
-```sh
-go test -tags=integration -count=1 -v ./internal/storage -run '^TestOpenPostgres$'
-```
-
-Le build tag sélectionne ce fichier seulement avec `-tags=integration`. Le flag `-count=1` désactive le cache des résultats ; les tests d'intégration doivent réellement interroger la base à chaque exécution. Le test doit être rouge avec le squelette.
+Avec le squelette `return nil, nil`, le test doit atteindre l'assertion « want a database pool » après la création du schéma. L'option `-count=1` force une nouvelle exécution en ligne de commande.
 
 Pour passer au vert :
 
@@ -2246,10 +2158,10 @@ go mod tidy
 make fmt
 make check
 make test-race
-go test -tags=integration -count=1 -v ./internal/storage
+make test-integration
 ```
 
-À ce stade, le programme en production tourne toujours sur MemoryStore. À l'étape suivante : migrations, PostgresStore et composition à partir de Config. Le seed automatique de /docs a déjà été retiré. Les commandes Compose et d'intégration seront alors ajoutées au Makefile et au README du projet.
+À ce stade, le programme en production tourne toujours sur MemoryStore. À l'étape suivante : migrations, PostgresStore et composition à partir de Config. Le seed automatique de /docs a déjà été retiré. Les migrations seront appliquées dans le schéma fourni au test.
 
 ### 19.3 — Migrations et CRUD PostgreSQL en TDD (à faire)
 
@@ -2268,9 +2180,9 @@ Toujours utiliser des paramètres SQL (jamais de concaténation d'entrées utili
 
 ### 19.4 — Tests d'intégration sur la vraie base (à faire)
 
-Créer une suite dédiée `postgres_store_integration_test.go`, avec le build tag `//go:build integration`. Les tests rapides et le hook pre-commit continuent de fonctionner sans Docker. La cible dédiée `make test-integration` lance les tests avec `-tags=integration -count=1` et échoue si la configuration de test manque.
+Étendre les tests préfixés par `TestPostgres` avec un schéma obtenu via `testdb.SetupTestDatabase(t)` pour chaque test. La cible `make test-integration` force leur exécution avec `-count=1`.
 
-Tester le contrat complet : liste initiale vide, création, doublon, lecture, ordre de liste, mise à jour et suppression, alias absent, insertions concurrentes, annulation d'une requête, fermeture puis réouverture du pool avec conservation des données. Utiliser `t.Cleanup` pour isoler et nettoyer les données de test (par exemple un schéma distinct par test), uniquement sur la base de test. Mutualiser les tests de contrat entre les deux stores lorsque c'est utile.
+Tester le contrat complet : liste initiale vide, création, doublon, lecture, ordre de liste, mise à jour et suppression, alias absent, insertions concurrentes, annulation d'une requête, fermeture puis réouverture du pool avec conservation des données. Fermer les pools ouverts par chaque test avec `t.Cleanup`. Mutualiser les tests de contrat entre les deux stores lorsque c'est utile.
 
 ### 19.5 — E2E de persistance et CI (à faire)
 
@@ -2283,7 +2195,7 @@ Conserver le scénario Playwright CRUD actuel, autonome et démarrant sur un sto
 
 Le scénario gère le cycle de vie des processus et attend la disponibilité du serveur. Il utilise une base de test isolée et nettoie les processus et fixtures. Une simple actualisation de page ne suffit pas à prouver la persistance.
 
-Ajouter les commandes dédiées au Makefile et au README. Dans GitHub Actions, démarrer PostgreSQL avec un service container et un healthcheck, passer la configuration de test aux suites d'intégration et E2E et conserver les rapports Playwright en cas d'échec. Pas de credentials de production en CI.
+Pour le futur E2E de persistance, un test Go pourra obtenir une DSN avec `testdb.SetupTestDatabase(t)`, la transmettre aux processus de l'application via `DATABASE_URL` et lancer Playwright. Réutiliser la même DSN au redémarrage de l'application et garder le test Go actif pendant tout le scénario. Dans GitHub Actions, prévoir un runner doté de Docker et conserver les rapports Playwright en cas d'échec.
 
 ## Étapes à venir
 

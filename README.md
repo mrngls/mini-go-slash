@@ -19,12 +19,15 @@ Le serveur affiche son adresse au démarrage (`http://127.0.0.1:8080` par défau
 
 ```sh
 make test
+make test-integration  # nécessite Docker
 make test-race
 make cover
 make check
 make e2e-setup
 make e2e
 ```
+
+Avec Docker actif, Testcontainers démarre PostgreSQL automatiquement. Chaque test reçoit son propre schéma, sans variable d'environnement à définir. La flèche de l'éditeur lance le même setup que `make test-integration`.
 
 ## Qualité et hooks Git
 
